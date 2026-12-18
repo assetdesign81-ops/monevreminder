@@ -107,6 +107,16 @@ data class ScheduledAlarm(
     val escalationLevel: EscalationLevel
 )
 
+data class AppUpdateInfo(
+    val versionName: String,
+    val title: String,
+    val releaseNotes: String,
+    val releasePageUrl: String,
+    val apkDownloadUrl: String?,
+    val apkFileName: String,
+    val apkSizeBytes: Long
+)
+
 data class ReminderUiState(
     val settings: ReminderSettings = ReminderSettings(),
     val tracking: AccountTrackingSnapshot = AccountTrackingSnapshot(),
@@ -114,5 +124,8 @@ data class ReminderUiState(
     val skippedDates: Set<LocalDate> = emptySet(),
     val todayAttendedTime: String? = null,
     val nextAlarm: ScheduledAlarm? = null,
-    val isSyncing: Boolean = false
+    val isSyncing: Boolean = false,
+    val availableUpdate: AppUpdateInfo? = null,
+    val isCheckingUpdate: Boolean = false,
+    val downloadProgress: Float? = null
 )

@@ -16,8 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CalendarMonth
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.Widgets
 import androidx.compose.material3.AlertDialog
@@ -44,6 +47,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -75,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import id.maganghub.reminder.alarm.ReminderScheduleCalculator
 import id.maganghub.reminder.data.AccountTrackingSnapshot
+import id.maganghub.reminder.data.AppUpdateInfo
 import id.maganghub.reminder.data.EscalationLevel
 import id.maganghub.reminder.data.MagangHubConstants
 import id.maganghub.reminder.data.ReminderTime
@@ -112,6 +117,7 @@ private val StatusNeutralEnd = Color(0xFF1E293B)
 @Composable
 fun ReminderScreen(
     uiState: ReminderUiState,
+    appVersionName: String,
     hasNotificationPermission: Boolean,
     canScheduleExactAlarms: Boolean,
     onRequestNotificationPermission: () -> Unit,
@@ -120,6 +126,9 @@ fun ReminderScreen(
     onSyncNow: (Boolean, ((String) -> Unit)?) -> Unit,
     onDisconnectAccount: () -> Unit,
     onPinWidget: () -> Boolean,
+    onCheckForUpdate: ((String) -> Unit) -> Unit,
+    onDownloadAndInstallUpdate: (AppUpdateInfo, (String) -> Unit) -> Unit,
+    onOpenExternalUrl: (String) -> Unit,
     onMarkTodayAttended: () -> Unit,
     onUnmarkTodayAttended: () -> Unit,
     onToggleEnabled: (Boolean) -> Unit,
@@ -133,6 +142,7 @@ fun ReminderScreen(
     val scope = rememberCoroutineScope()
     var showAddTimeDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
 
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
     LaunchedEffect(Unit) {
@@ -206,6 +216,16 @@ fun ReminderScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            uiState.availableUpdate?.let { updateInfo ->
+                item {
+                    UpdateAvailableBanner(
+                        updateInfo = updateInfo,
+                        downloadProgress = uiState.downloadProgress,
+                        onOpenUpdate = { showUpdateDialog = true }
+                    )
+                }
+            }
+
             if (!hasNotificationPermission) {
                 item {
                     PermissionBanner(
@@ -325,9 +345,48 @@ fun ReminderScreen(
             }
 
             item {
+                AppVersionUpdateCard(
+                    appVersionName = appVersionName,
+                    isCheckingUpdate = uiState.isCheckingUpdate,
+                    availableUpdate = uiState.availableUpdate,
+                    onCheckOrShowUpdate = {
+                        if (uiState.availableUpdate != null) {
+                            showUpdateDialog = true
+                        } else {
+                            onCheckForUpdate { msg ->
+                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                            }
+                        }
+                    }
+                )
+            }
+
+            item {
                 Spacer(modifier = Modifier.height(12.dp))
             }
         }
+    }
+
+    val pendingUpdate = uiState.availableUpdate
+    if (showUpdateDialog && pendingUpdate != null) {
+        UpdateReleaseDialog(
+            currentVersion = appVersionName,
+            updateInfo = pendingUpdate,
+            downloadProgress = uiState.downloadProgress,
+            onDismiss = {
+                if (uiState.downloadProgress == null) {
+                    showUpdateDialog = false
+                }
+            },
+            onDownloadAndInstall = {
+                onDownloadAndInstallUpdate(pendingUpdate) { msg ->
+                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                }
+            },
+            onOpenGitHub = {
+                onOpenExternalUrl(pendingUpdate.releasePageUrl)
+            }
+        )
     }
 
     if (showAddTimeDialog) {
@@ -1183,6 +1242,207 @@ private fun RecentHistoryCard(
             }
         }
     }
+}
+
+@Composable
+private fun UpdateAvailableBanner(
+    updateInfo: AppUpdateInfo,
+    downloadProgress: Float?,
+    onOpenUpdate: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.35f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenUpdate)
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.tertiary,
+                modifier = Modifier.size(26.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Update Tersedia: v${updateInfo.versionName}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                )
+                Text(
+                    text = if (downloadProgress != null) {
+                        "Mengunduh APK... ${(downloadProgress * 100).toInt()}%"
+                    } else {
+                        "Tap untuk lihat perubahan & install versi terbaru."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            FilledTonalButton(
+                onClick = onOpenUpdate,
+                shape = RoundedCornerShape(10.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(text = "Update", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppVersionUpdateCard(
+    appVersionName: String,
+    isCheckingUpdate: Boolean,
+    availableUpdate: AppUpdateInfo?,
+    onCheckOrShowUpdate: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Versi Aplikasi v$appVersionName",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (availableUpdate != null) {
+                        "Versi baru v${availableUpdate.versionName} tersedia di GitHub."
+                    } else {
+                        "Cek update otomatis dari GitHub Releases."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            OutlinedButton(
+                onClick = onCheckOrShowUpdate,
+                enabled = !isCheckingUpdate,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                if (isCheckingUpdate) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(
+                        text = if (availableUpdate != null) "Update" else "Cek Update",
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateReleaseDialog(
+    currentVersion: String,
+    updateInfo: AppUpdateInfo,
+    downloadProgress: Float?,
+    onDismiss: () -> Unit,
+    onDownloadAndInstall: () -> Unit,
+    onOpenGitHub: () -> Unit
+) {
+    val sizeLabel = if (updateInfo.apkSizeBytes > 0L) {
+        val mb = updateInfo.apkSizeBytes / (1024.0 * 1024.0)
+        String.format(Locale.US, " (%.1f MB)", mb)
+    } else {
+        ""
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.SystemUpdate,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = "Update v${updateInfo.versionName}$sizeLabel",
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Versi terpasang: v$currentVersion → Terbaru: v${updateInfo.versionName}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = updateInfo.releaseNotes,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (downloadProgress != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    LinearProgressIndicator(
+                        progress = { downloadProgress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = "Mengunduh APK... ${(downloadProgress * 100).toInt()}%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDownloadAndInstall,
+                enabled = downloadProgress == null
+            ) {
+                Text(
+                    text = if (downloadProgress != null) "Mengunduh..." else "Download & Install",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            Row {
+                TextButton(
+                    onClick = onOpenGitHub,
+                    enabled = downloadProgress == null
+                ) {
+                    Text("GitHub")
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = downloadProgress == null
+                ) {
+                    Text("Nanti")
+                }
+            }
+        }
+    )
 }
 
 @Composable

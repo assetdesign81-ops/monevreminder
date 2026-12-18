@@ -1,41 +1,39 @@
 # MagangHub Reminder (Android)
 
-Aplikasi Android native (**Kotlin + Jetpack Compose**) yang **melacak langsung akun MagangHub Monev Kemnaker** (`https://monev.maganghub.kemnaker.go.id/dashboard`), lengkap dengan **Home Screen Widget Merah/Hijau** dan **alarm malam otomatis** sampai kamu benar-benar mengisi absen harian.
+Aplikasi Android native (**Kotlin + Jetpack Compose**) yang **melacak langsung akun MagangHub Monev Kemnaker** (`https://monev.maganghub.kemnaker.go.id/dashboard`), lengkap dengan **Home Screen Widget Merah/Hijau**, **alarm malam otomatis**, dan **cek update otomatis dari GitHub Releases**.
 
-## Cara Kerja & Fitur Utama
+## Fitur Utama
 
-1. **Login Langsung via WebView SIAPkerja ID (Tanpa Simpan Password)**
-   - Tekan **Login Akun MagangHub** di aplikasi → login seperti biasa di halaman resmi SIAPkerja ID.
-   - Aplikasi otomatis mengambil profilmu (`GET /api/v1/users/me`) dan status absen harian (`GET /api/v1/users/me/home`), termasuk deteksi **tanggal merah** (`is_holiday`) dan **hari libur posisi** (`off_days`), serta silent refresh sesi (`POST /api/v1/auth/refresh`).
-
+1. **Tracking Akun Langsung (Login WebView SIAPkerja ID)**
+   - Mengambil profil (`GET /api/v1/users/me`) dan status absen harian (`GET /api/v1/users/me/home`), termasuk deteksi **tanggal merah** (`is_holiday`) dan **hari libur** (`off_days`), serta silent refresh sesi (`POST /api/v1/auth/refresh`).
 2. **Home Screen Widget Dinamis (Merah vs Hijau)**
-   - Menampilkan **Nama Akun sesuai MagangHub**, perusahaan, status absen hari ini, waktu sinkronisasi terakhir, dan tombol refresh cepat.
-   - **MERAH (`✕ BELUM ABSEN`)** jika hari ini kamu belum mengisi laporan harian.
-   - **HIJAU (`✓ SUDAH ABSEN`)** otomatis begitu kamu sudah mengisi absen (baik lewat HP maupun lewat laptop/PC!).
-   - **TEAL (`TANGGAL MERAH / HARI LIBUR`)** saat hari libur/akhir pekan.
-   - Bisa dipasang langsung lewat tombol **"Pasang Widget ke Layar Utama"** di dalam aplikasi.
+   - Menampilkan **Nama Akun**, perusahaan, status absen hari ini, waktu cek terakhir, dan tombol refresh.
+   - **MERAH (`✕ BELUM ABSEN`)** jika belum isi → **HIJAU (`✓ SUDAH ABSEN`)** otomatis begitu terdeteksi sudah absen (baik dari HP maupun laptop).
+3. **Alarm Malam Cerdas + Live Check**
+   - Default alarm pukul **21:00**, **22:30**, dan **23:30** (bisa diubah).
+   - Tepat sebelum alarm berbunyi, aplikasi mengecek API MagangHub dulu—jika kamu sudah absen, widget berubah hijau dan alarm tidak jadi berbunyi.
+4. **In-App Auto-Update (GitHub Releases)**
+   - Aplikasi otomatis mengecek versi terbaru dari `https://github.com/assetdesign81-ops/monevreminder/releases/latest` dan menampilkan tombol **Download & Install** langsung dari dalam aplikasi.
 
-3. **Alarm Malam Otomatis + Live Check Sebelum Berbunyi**
-   - Default aktif setiap hari kerja pada pukul **21:00 (Utama)**, **22:30 (Susulan)**, dan **23:30 (Mendesak)** sebelum deadline **23:59 WIB** (bisa ditambah/ubah/hapus).
-   - Sinkronisasi otomatis di background setiap **30 menit** via `WorkManager`.
-   - **Tepat sebelum alarm berbunyi**, aplikasi mengecek langsung ke API MagangHub—jika kamu sudah absen (misal dari laptop), widget langsung berubah **hijau** dan alarm **tidak jadi berbunyi**.
+## Cara Mengaktifkan Signed Release APK (Agar Lebih Bersih dari Play Protect)
 
-## Cara Build & Install `.apk` ke HP Android
+Agar GitHub Actions membangun **Release APK** (`debuggable=false`, optimasi R8/ProGuard, dan signature tetap di setiap update sehingga bisa update menimpa tanpa uninstall), tambahkan 4 **Repository Secrets** di GitHub (`Settings > Secrets and variables > Actions > New repository secret`):
 
-### Opsi 1 — Tanpa Install Android Studio (via GitHub Actions)
+| Secret Name | Isi |
+|---|---|
+| `KEYSTORE_BASE64` | Isi file keystore (`.jks` atau `.p12`) dalam format Base64 |
+| `KEYSTORE_PASSWORD` | Password keystore |
+| `KEY_ALIAS` | Alias key (contoh: `maganghub`) |
+| `KEY_PASSWORD` | Password key (sama dengan `KEYSTORE_PASSWORD` untuk `.p12`) |
 
-1. Push isi folder `maganghub-reminder-android` ke repository GitHub (branch `main`).
-2. Buka tab **Actions** → workflow **Build MagangHub Reminder APK** akan otomatis menjalankan unit test dan menghasilkan `app-debug.apk`.
-3. Unduh artifact **`maganghub-reminder-debug-apk`**, ekstrak, lalu install `app-debug.apk` di HP Android-mu.
+### Cara buat keystore `.p12` di Windows PowerShell (tanpa perlu install JDK):
 
-### Opsi 2 — Build Lokal via Android Studio
+```powershell
+$pass = "GantiPasswordKuatDisini123!"
+$sec = ConvertTo-SecureString $pass -AsPlainText -Force
+$cert = New-SelfSignedCertificate -Type Custom -Subject "CN=MagangHub Reminder" -FriendlyName "maganghub" -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(25) -CertStoreLocation "Cert:\CurrentUser\My"
+Export-PfxCertificate -Cert $cert -FilePath "$env:USERPROFILE\maganghub-release.p12" -Password $sec
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:USERPROFILE\maganghub-release.p12")) | Set-Clipboard
+```
 
-1. Buka folder `maganghub-reminder-android` di **Android Studio** (Android SDK API 35, JDK 17).
-2. Tunggu Gradle Sync selesai, lalu klik **Run** atau **Build > Build Bundle(s) / APK(s) > Build APK(s)**.
-
-## Tips Setelah Install di HP
-
-1. Buka aplikasi → klik **Login Akun MagangHub** dan masuk dengan akun SIAPkerja ID-mu.
-2. Izinkan **Notifikasi** (Android 13+) dan **Alarm & Pengingat** (Android 12+).
-3. Klik **Pasang Widget ke Layar Utama** untuk menaruh widget merah/hijau di Home Screen.
-4. Atur optimasi baterai aplikasi **MagangHub Reminder** ke **Tidak Dibatasi / Unrestricted** agar background sync & alarm malam selalu akurat.
+Hasil Base64 otomatis tersalin ke clipboard → tinggal paste ke secret `KEYSTORE_BASE64`, lalu isi `KEYSTORE_PASSWORD` & `KEY_PASSWORD` dengan `$pass` dan `KEY_ALIAS` dengan `maganghub`. Simpan file `maganghub-release.p12` di tempat aman (jangan di-commit ke Git).

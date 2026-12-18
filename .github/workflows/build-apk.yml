@@ -1,9 +1,12 @@
-name: Build MagangHub Reminder APK
+name: Build & Release MagangHub Reminder APK
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -12,6 +15,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Extract app version
+        id: meta
+        run: |
+          VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts | head -n 1)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Detected version: $VERSION"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -27,12 +37,55 @@ jobs:
       - name: Run unit tests
         run: gradle testDebugUnitTest
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Decode release keystore (if configured in Secrets)
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.keystore"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=${{ runner.temp }}/release.keystore" >> "$GITHUB_OUTPUT"
+            echo "Release signing enabled."
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            echo "Release signing secrets not set; falling back to debug APK."
+          fi
+
+      - name: Build Signed Release APK
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          RELEASE_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          gradle assembleRelease
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/MagangHubReminder-v${{ steps.meta.outputs.version }}.apk"
+
+      - name: Build Debug APK (Fallback when signing secrets not set)
+        if: steps.signing.outputs.signed != 'true'
+        run: |
+          gradle assembleDebug
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/MagangHubReminder-v${{ steps.meta.outputs.version }}-debug.apk"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: maganghub-reminder-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: maganghub-reminder-v${{ steps.meta.outputs.version }}-apk
+          path: dist/*.apk
           if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.meta.outputs.version }}
+          name: MagangHub Reminder v${{ steps.meta.outputs.version }}
+          generate_release_notes: true
+          make_latest: true
+          files: dist/*.apk

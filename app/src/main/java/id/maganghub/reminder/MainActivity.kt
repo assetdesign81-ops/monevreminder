@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import id.maganghub.reminder.alarm.ReminderScheduler
+import id.maganghub.reminder.data.AppUpdateInfo
 import id.maganghub.reminder.data.EscalationLevel
 import id.maganghub.reminder.data.MagangHubConstants
 import id.maganghub.reminder.data.ReminderRepository
@@ -27,6 +28,9 @@ import id.maganghub.reminder.sync.MagangHubSyncManager
 import id.maganghub.reminder.sync.SyncOutcome
 import id.maganghub.reminder.ui.ReminderScreen
 import id.maganghub.reminder.ui.theme.MagangHubReminderTheme
+import id.maganghub.reminder.update.AppUpdateManager
+import id.maganghub.reminder.update.DownloadInstallResult
+import id.maganghub.reminder.update.UpdateCheckResult
 import id.maganghub.reminder.widget.MagangHubWidgetProvider
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
@@ -60,10 +64,15 @@ class MainActivity : ComponentActivity() {
             openMagangHubPortal()
         }
 
+        if (AppUpdateManager.shouldAutoCheck(this)) {
+            checkForAppUpdate(silent = true)
+        }
+
         setContent {
             MagangHubReminderTheme {
                 ReminderScreen(
                     uiState = uiState,
+                    appVersionName = BuildConfig.VERSION_NAME,
                     hasNotificationPermission = hasNotificationPermission,
                     canScheduleExactAlarms = canScheduleExactAlarms,
                     onRequestNotificationPermission = ::requestNotificationPermission,
@@ -72,6 +81,9 @@ class MainActivity : ComponentActivity() {
                     onSyncNow = ::triggerLiveSync,
                     onDisconnectAccount = ::disconnectAccount,
                     onPinWidget = ::pinHomeScreenWidget,
+                    onCheckForUpdate = { onMsg -> checkForAppUpdate(silent = false, onMessage = onMsg) },
+                    onDownloadAndInstallUpdate = ::downloadAndInstallUpdate,
+                    onOpenExternalUrl = ::openExternalUrl,
                     onMarkTodayAttended = ::markTodayAttended,
                     onUnmarkTodayAttended = ::unmarkTodayAttended,
                     onToggleEnabled = ::updateEnabled,
@@ -163,6 +175,86 @@ class MainActivity : ComponentActivity() {
 
     private fun pinHomeScreenWidget(): Boolean {
         return MagangHubWidgetProvider.requestPinWidget(this)
+    }
+
+    private fun openExternalUrl(url: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }
+    }
+
+    private fun checkForAppUpdate(silent: Boolean, onMessage: ((String) -> Unit)? = null) {
+        if (uiState.isCheckingUpdate) return
+        uiState = uiState.copy(isCheckingUpdate = true)
+
+        lifecycleScope.launch {
+            val result = AppUpdateManager.checkForUpdate(this@MainActivity)
+            uiState = uiState.copy(isCheckingUpdate = false)
+
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    uiState = uiState.copy(availableUpdate = result.info)
+                    if (!silent) {
+                        onMessage?.invoke("Update tersedia: v${result.info.versionName}!")
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    uiState = uiState.copy(availableUpdate = null)
+                    if (!silent) {
+                        onMessage?.invoke("Aplikasi sudah versi terbaru (v${BuildConfig.VERSION_NAME}).")
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    if (!silent) {
+                        onMessage?.invoke(result.message)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun downloadAndInstallUpdate(
+        updateInfo: AppUpdateInfo,
+        onMessage: (String) -> Unit
+    ) {
+        if (uiState.downloadProgress != null) return
+
+        if (updateInfo.apkDownloadUrl.isNullOrBlank()) {
+            openExternalUrl(updateInfo.releasePageUrl)
+            return
+        }
+
+        if (!AppUpdateManager.canInstallPackages(this)) {
+            onMessage("Izinkan 'Install aplikasi tidak dikenal' dulu, lalu tap Download & Install lagi.")
+            runCatching { startActivity(AppUpdateManager.createInstallPermissionIntent(this)) }
+            return
+        }
+
+        uiState = uiState.copy(downloadProgress = 0f)
+        lifecycleScope.launch {
+            val result = AppUpdateManager.downloadApk(
+                context = this@MainActivity,
+                updateInfo = updateInfo,
+                onProgress = { progress ->
+                    runOnUiThread {
+                        uiState = uiState.copy(downloadProgress = progress)
+                    }
+                }
+            )
+            uiState = uiState.copy(downloadProgress = null)
+
+            when (result) {
+                is DownloadInstallResult.ReadyToInstall -> {
+                    val launched = AppUpdateManager.launchApkInstaller(this@MainActivity, result.apkFile)
+                    if (!launched) {
+                        onMessage("Gagal membuka installer Android. Coba unduh lewat GitHub.")
+                    }
+                }
+                is DownloadInstallResult.Failed -> {
+                    onMessage(result.message)
+                }
+            }
+        }
     }
 
     private fun requestNotificationPermission() {
