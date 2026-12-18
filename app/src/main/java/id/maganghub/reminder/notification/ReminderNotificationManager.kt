@@ -21,8 +21,10 @@ import java.time.LocalDate
 object ReminderNotificationManager {
 
     const val CHANNEL_ID = "maganghub_attendance_reminder"
+    const val UPDATE_CHANNEL_ID = "maganghub_app_updates"
     const val NOTIFICATION_ID = 2026
     const val SESSION_NOTIFICATION_ID = 2027
+    const val UPDATE_NOTIFICATION_ID = 2028
 
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -36,6 +38,15 @@ object ReminderNotificationManager {
             vibrationPattern = longArrayOf(0L, 350L, 200L, 350L)
         }
         manager.createNotificationChannel(channel)
+
+        val updateChannel = NotificationChannel(
+            UPDATE_CHANNEL_ID,
+            "Update Aplikasi",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Notifikasi saat tersedia versi terbaru MagangHub Reminder."
+        }
+        manager.createNotificationChannel(updateChannel)
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -152,6 +163,33 @@ object ReminderNotificationManager {
             .build()
 
         NotificationManagerCompat.from(context).notify(SESSION_NOTIFICATION_ID, notification)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showUpdateAvailableNotification(context: Context, versionName: String) {
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openAppPendingIntent = PendingIntent.getActivity(
+            context,
+            3020,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, UPDATE_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Update Tersedia: v$versionName")
+            .setContentText("Versi terbaru MagangHub Reminder sudah siap. Tap untuk langsung download & install.")
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openAppPendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, notification)
     }
 
     fun dismissReminder(context: Context) {

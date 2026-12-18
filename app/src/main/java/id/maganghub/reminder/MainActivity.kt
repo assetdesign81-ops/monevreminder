@@ -64,9 +64,8 @@ class MainActivity : ComponentActivity() {
             openMagangHubPortal()
         }
 
-        if (AppUpdateManager.shouldAutoCheck(this)) {
-            checkForAppUpdate(silent = true)
-        }
+        // Always check for a new GitHub Release on launch so the update dialog pops up automatically
+        checkForAppUpdate(silent = true)
 
         setContent {
             MagangHubReminderTheme {

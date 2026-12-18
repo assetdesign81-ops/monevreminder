@@ -143,6 +143,14 @@ fun ReminderScreen(
     var showAddTimeDialog by remember { mutableStateOf(false) }
     var showLogoutDialog by remember { mutableStateOf(false) }
     var showUpdateDialog by remember { mutableStateOf(false) }
+    var dismissedUpdateVersion by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uiState.availableUpdate?.versionName) {
+        val latest = uiState.availableUpdate?.versionName
+        if (latest != null && latest != dismissedUpdateVersion) {
+            showUpdateDialog = true
+        }
+    }
 
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
     LaunchedEffect(Unit) {
@@ -380,6 +388,7 @@ fun ReminderScreen(
             downloadProgress = uiState.downloadProgress,
             onDismiss = {
                 if (uiState.downloadProgress == null) {
+                    dismissedUpdateVersion = pendingUpdate.versionName
                     showUpdateDialog = false
                 }
             },

@@ -33,12 +33,24 @@ object AppUpdateManager {
         "https://api.github.com/repos/assetdesign81-ops/monevreminder/releases/latest"
     private const val PREFS_NAME = "maganghub_update_prefs"
     private const val KEY_LAST_CHECK_MILLIS = "last_update_check_millis"
-    private const val AUTO_CHECK_INTERVAL_MS = 2L * 60L * 60L * 1000L // 2 hours
+    private const val KEY_LAST_NOTIFIED_VERSION = "last_notified_version"
+    private const val BACKGROUND_CHECK_INTERVAL_MS = 4L * 60L * 60L * 1000L // 4 hours
 
-    fun shouldAutoCheck(context: Context): Boolean {
+    fun shouldBackgroundCheck(context: Context): Boolean {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val lastCheck = prefs.getLong(KEY_LAST_CHECK_MILLIS, 0L)
-        return System.currentTimeMillis() - lastCheck >= AUTO_CHECK_INTERVAL_MS
+        return System.currentTimeMillis() - lastCheck >= BACKGROUND_CHECK_INTERVAL_MS
+    }
+
+    fun shouldNotifyVersion(context: Context, versionName: String): Boolean {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val lastNotified = prefs.getString(KEY_LAST_NOTIFIED_VERSION, null)
+        return lastNotified != versionName
+    }
+
+    fun markVersionNotified(context: Context, versionName: String) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_LAST_NOTIFIED_VERSION, versionName).apply()
     }
 
     private fun recordCheckTimestamp(context: Context) {
