@@ -213,6 +213,10 @@ class ReminderRepository(context: Context) {
             .remove(KEY_PROFILE_REGENCY_CODE)
             .remove(KEY_ATTENDANCE_RECORDS_JSON)
             .remove(KEY_HOLIDAYS_JSON)
+            .remove(KEY_DAILY_LOGS_JSON)
+            .remove(KEY_ANNOUNCEMENTS_JSON)
+            .remove(KEY_READ_ANNOUNCEMENT_IDS)
+            .remove(KEY_KNOWN_ANNOUNCEMENT_IDS)
             .remove(KEY_SKIPPED_DATES)
             .putString(KEY_TRACKING_STATUS, TrackingStatus.NOT_CONNECTED.name)
             .remove(KEY_TRACKING_DATE)
@@ -377,6 +381,133 @@ class ReminderRepository(context: Context) {
         }.getOrDefault(emptyMap())
     }
 
+    fun saveDailyLogs(logs: List<DailyLogEntry>) {
+        val arr = JSONArray()
+        logs.forEach { log ->
+            arr.put(
+                JSONObject().apply {
+                    put("d", log.date.toString())
+                    put("a", log.activityLog)
+                    put("l", log.lessonLearned)
+                    put("o", log.obstacles)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_DAILY_LOGS_JSON, arr.toString()).apply()
+    }
+
+    fun loadDailyLogs(): Map<LocalDate, DailyLogEntry> {
+        val raw = prefs.getString(KEY_DAILY_LOGS_JSON, null) ?: return emptyMap()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val map = LinkedHashMap<LocalDate, DailyLogEntry>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val date = runCatching { LocalDate.parse(obj.optString("d")) }.getOrNull() ?: continue
+                map[date] = DailyLogEntry(
+                    date = date,
+                    activityLog = obj.optString("a", ""),
+                    lessonLearned = obj.optString("l", ""),
+                    obstacles = obj.optString("o", "")
+                )
+            }
+            map.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveDailyDraft(draft: DailyDraft) {
+        prefs.edit()
+            .putString(KEY_DRAFT_DATE, draft.date.toString())
+            .putString(KEY_DRAFT_ACTIVITY, draft.activity)
+            .putString(KEY_DRAFT_LEARNING, draft.learning)
+            .putString(KEY_DRAFT_OBSTACLES, draft.obstacles)
+            .apply()
+    }
+
+    fun loadDailyDraft(today: LocalDate = LocalDate.now()): DailyDraft {
+        val savedDate = prefs.getString(KEY_DRAFT_DATE, null)
+            ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+        // Keep draft if it's from today (or keep previous day's unsent draft only if non-empty? Reset cleanly on new day if today is already different & attended)
+        val activity = prefs.getString(KEY_DRAFT_ACTIVITY, "") ?: ""
+        val learning = prefs.getString(KEY_DRAFT_LEARNING, "") ?: ""
+        val obstacles = prefs.getString(KEY_DRAFT_OBSTACLES, "") ?: ""
+        return DailyDraft(
+            date = savedDate ?: today,
+            activity = activity,
+            learning = learning,
+            obstacles = obstacles
+        )
+    }
+
+    fun clearDailyDraft() {
+        prefs.edit()
+            .remove(KEY_DRAFT_DATE)
+            .remove(KEY_DRAFT_ACTIVITY)
+            .remove(KEY_DRAFT_LEARNING)
+            .remove(KEY_DRAFT_OBSTACLES)
+            .apply()
+    }
+
+    fun saveAnnouncements(items: List<AnnouncementItem>) {
+        val arr = JSONArray()
+        items.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("t", item.title)
+                    put("c", item.content)
+                    put("ty", item.type)
+                    put("cr", item.createdAt)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_ANNOUNCEMENTS_JSON, arr.toString()).apply()
+    }
+
+    fun loadAnnouncements(): List<AnnouncementItem> {
+        val raw = prefs.getString(KEY_ANNOUNCEMENTS_JSON, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<AnnouncementItem>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                list.add(
+                    AnnouncementItem(
+                        id = obj.optLong("id", 0L),
+                        title = obj.optString("t", ""),
+                        content = obj.optString("c", ""),
+                        type = obj.optString("ty", "INFO"),
+                        createdAt = obj.optString("cr", "")
+                    )
+                )
+            }
+            list.toList()
+        }.getOrDefault(emptyList())
+    }
+
+    fun loadReadAnnouncementIds(): Set<Long> {
+        val raw = prefs.getStringSet(KEY_READ_ANNOUNCEMENT_IDS, emptySet()) ?: emptySet()
+        return raw.mapNotNull { it.toLongOrNull() }.toSet()
+    }
+
+    fun markAnnouncementsRead(ids: Set<Long>) {
+        val merged = loadReadAnnouncementIds() + ids
+        prefs.edit()
+            .putStringSet(KEY_READ_ANNOUNCEMENT_IDS, merged.map { it.toString() }.toSet())
+            .apply()
+    }
+
+    fun loadKnownAnnouncementIds(): Set<Long> {
+        val raw = prefs.getStringSet(KEY_KNOWN_ANNOUNCEMENT_IDS, emptySet()) ?: emptySet()
+        return raw.mapNotNull { it.toLongOrNull() }.toSet()
+    }
+
+    fun saveKnownAnnouncementIds(ids: Set<Long>) {
+        prefs.edit()
+            .putStringSet(KEY_KNOWN_ANNOUNCEMENT_IDS, ids.map { it.toString() }.toSet())
+            .apply()
+    }
+
     fun getAttendedTime(date: LocalDate): String? {
         return prefs.getString(KEY_TIME_PREFIX + date.toString(), null)
     }
@@ -404,6 +535,14 @@ class ReminderRepository(context: Context) {
         private const val KEY_PROFILE_REGENCY_CODE = "profile_regency_code"
         private const val KEY_ATTENDANCE_RECORDS_JSON = "attendance_records_json"
         private const val KEY_HOLIDAYS_JSON = "holidays_json"
+        private const val KEY_DAILY_LOGS_JSON = "daily_logs_json"
+        private const val KEY_DRAFT_DATE = "draft_date"
+        private const val KEY_DRAFT_ACTIVITY = "draft_activity"
+        private const val KEY_DRAFT_LEARNING = "draft_learning"
+        private const val KEY_DRAFT_OBSTACLES = "draft_obstacles"
+        private const val KEY_ANNOUNCEMENTS_JSON = "announcements_json"
+        private const val KEY_READ_ANNOUNCEMENT_IDS = "read_announcement_ids"
+        private const val KEY_KNOWN_ANNOUNCEMENT_IDS = "known_announcement_ids"
 
         private const val KEY_TRACKING_STATUS = "tracking_status"
         private const val KEY_TRACKING_DATE = "tracking_date"

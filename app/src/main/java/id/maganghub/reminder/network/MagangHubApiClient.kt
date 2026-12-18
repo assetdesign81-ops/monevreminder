@@ -4,8 +4,10 @@ import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import id.maganghub.reminder.data.AccountProfile
+import id.maganghub.reminder.data.AnnouncementItem
 import id.maganghub.reminder.data.AttendanceRecord
 import id.maganghub.reminder.data.AttendanceRecordState
+import id.maganghub.reminder.data.DailyLogEntry
 import id.maganghub.reminder.data.HolidayRecord
 import id.maganghub.reminder.data.MagangHubConstants
 import id.maganghub.reminder.data.ReminderRepository
@@ -109,6 +111,79 @@ object MagangHubApiClient {
                         }
                     }
                     records.toList()
+                }.fold(
+                    onSuccess = { ApiResult.Success(it) },
+                    onFailure = { ApiResult.Success(emptyList()) }
+                )
+            }
+            is ApiResult.Unauthorized -> ApiResult.Unauthorized
+            is ApiResult.NetworkError -> result
+        }
+    }
+
+    fun fetchDailyLogs(
+        context: Context,
+        participantId: String,
+        monthStarts: List<LocalDate>
+    ): ApiResult<List<DailyLogEntry>> {
+        if (participantId.isBlank() || monthStarts.isEmpty()) return ApiResult.Success(emptyList())
+        val collected = LinkedHashMap<LocalDate, DailyLogEntry>()
+        for (monthFirstDay in monthStarts.distinct().take(8)) {
+            val path = "/api/v1/daily-logs?participant_id=$participantId&date=$monthFirstDay&limit=100"
+            when (val result = executeAuthedGet(context, path)) {
+                is ApiResult.Success -> {
+                    runCatching {
+                        val arr = JSONObject(result.value).optJSONArray("data")
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val item = arr.optJSONObject(i) ?: continue
+                                val date = parseIsoDatePrefix(item.optString("date", "")) ?: continue
+                                collected[date] = DailyLogEntry(
+                                    date = date,
+                                    activityLog = if (item.isNull("activity_log")) "" else item.optString("activity_log", ""),
+                                    lessonLearned = if (item.isNull("lesson_learned")) "" else item.optString("lesson_learned", ""),
+                                    obstacles = if (item.isNull("obstacles")) "" else item.optString("obstacles", "")
+                                )
+                            }
+                        }
+                    }
+                }
+                is ApiResult.Unauthorized -> return ApiResult.Unauthorized
+                is ApiResult.NetworkError -> {
+                    if (collected.isEmpty()) return result
+                }
+            }
+        }
+        return ApiResult.Success(collected.values.toList())
+    }
+
+    fun fetchAnnouncements(context: Context): ApiResult<List<AnnouncementItem>> {
+        return when (val result = executeAuthedGet(context, "/api/v1/users/announcements?page=1&limit=100")) {
+            is ApiResult.Success -> {
+                runCatching {
+                    val arr = JSONObject(result.value).optJSONArray("data")
+                    val list = mutableListOf<AnnouncementItem>()
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val item = arr.optJSONObject(i) ?: continue
+                            if (!item.isNull("deleted_by")) continue
+                            if (!item.optBoolean("enabled", true)) continue
+                            val id = item.optLong("id", 0L)
+                            val title = item.optString("title", "").trim()
+                            val content = item.optString("content", "").trim()
+                            if (title.isBlank() && content.isBlank()) continue
+                            list.add(
+                                AnnouncementItem(
+                                    id = id,
+                                    title = title.ifBlank { "Pengumuman MagangHub" },
+                                    content = content,
+                                    type = item.optString("type", "INFO").uppercase(),
+                                    createdAt = item.optString("created_at", "")
+                                )
+                            )
+                        }
+                    }
+                    list.sortedByDescending { it.createdAt }
                 }.fold(
                     onSuccess = { ApiResult.Success(it) },
                     onFailure = { ApiResult.Success(emptyList()) }

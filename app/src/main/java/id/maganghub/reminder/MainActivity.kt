@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import id.maganghub.reminder.alarm.ReminderScheduler
 import id.maganghub.reminder.data.AppUpdateInfo
+import id.maganghub.reminder.data.DailyDraft
 import id.maganghub.reminder.data.EscalationLevel
 import id.maganghub.reminder.data.MagangHubConstants
 import id.maganghub.reminder.data.ReminderRepository
@@ -77,6 +78,10 @@ class MainActivity : ComponentActivity() {
                     onRequestNotificationPermission = ::requestNotificationPermission,
                     onOpenExactAlarmSettings = ::openExactAlarmSettings,
                     onOpenMagangHubPortal = ::openMagangHubPortal,
+                    onAutoFillDraftToMagangHub = ::openMagangHubWithDraftAutoFill,
+                    onDraftChange = ::updateDailyDraft,
+                    onClearDraft = ::clearDailyDraft,
+                    onMarkAnnouncementsRead = ::markAnnouncementsRead,
                     onSyncNow = ::triggerLiveSync,
                     onDisconnectAccount = ::disconnectAccount,
                     onPinWidget = ::pinHomeScreenWidget,
@@ -121,6 +126,10 @@ class MainActivity : ComponentActivity() {
         val skippedDates = repository.loadSkippedDates()
         val attendanceRecords = repository.loadAttendanceRecords()
         val holidays = repository.loadHolidays()
+        val dailyLogs = repository.loadDailyLogs()
+        val dailyDraft = repository.loadDailyDraft()
+        val announcements = repository.loadAnnouncements()
+        val readAnnouncementIds = repository.loadReadAnnouncementIds()
         val today = LocalDate.now()
         val nextAlarm = ReminderScheduler.syncSchedule(this)
 
@@ -131,6 +140,10 @@ class MainActivity : ComponentActivity() {
             skippedDates = skippedDates,
             attendanceRecords = attendanceRecords,
             holidays = holidays,
+            dailyLogs = dailyLogs,
+            dailyDraft = dailyDraft,
+            announcements = announcements,
+            readAnnouncementIds = readAnnouncementIds,
             todayAttendedTime = repository.getAttendedTime(today),
             nextAlarm = nextAlarm
         )
@@ -169,6 +182,33 @@ class MainActivity : ComponentActivity() {
 
     private fun openMagangHubPortal() {
         startActivity(WebViewActivity.createIntent(this, MagangHubConstants.DASHBOARD_URL))
+    }
+
+    private fun openMagangHubWithDraftAutoFill() {
+        val reportUrl = WebViewActivity.createTodayReportUrl(LocalDate.now())
+        startActivity(
+            WebViewActivity.createIntent(
+                context = this,
+                url = reportUrl,
+                autoFillDraft = true
+            )
+        )
+    }
+
+    private fun updateDailyDraft(updated: DailyDraft) {
+        val withDate = updated.copy(date = LocalDate.now())
+        repository.saveDailyDraft(withDate)
+        uiState = uiState.copy(dailyDraft = withDate)
+    }
+
+    private fun clearDailyDraft() {
+        repository.clearDailyDraft()
+        uiState = uiState.copy(dailyDraft = DailyDraft(date = LocalDate.now()))
+    }
+
+    private fun markAnnouncementsRead(ids: Set<Long>) {
+        repository.markAnnouncementsRead(ids)
+        uiState = uiState.copy(readAnnouncementIds = repository.loadReadAnnouncementIds())
     }
 
     private fun disconnectAccount() {

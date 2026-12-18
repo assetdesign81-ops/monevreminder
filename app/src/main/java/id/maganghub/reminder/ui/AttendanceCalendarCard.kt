@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import id.maganghub.reminder.data.AttendanceRecord
 import id.maganghub.reminder.data.AttendanceRecordState
+import id.maganghub.reminder.data.DailyLogEntry
 import id.maganghub.reminder.data.HolidayRecord
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -165,6 +166,7 @@ fun AttendanceCalendarCard(
     attendedDates: Set<LocalDate>,
     attendanceRecords: Map<LocalDate, AttendanceRecord>,
     holidays: Map<LocalDate, HolidayRecord>,
+    dailyLogs: Map<LocalDate, DailyLogEntry>,
     internshipStartDate: LocalDate?,
     internshipEndDate: LocalDate?,
     onOpenMagangHubPortal: () -> Unit
@@ -499,6 +501,7 @@ fun AttendanceCalendarCard(
                         kind = selectedKind,
                         record = attendanceRecords[selectedDate],
                         holiday = holidays[selectedDate],
+                        dailyLog = dailyLogs[selectedDate],
                         onOpenMagangHubPortal = onOpenMagangHubPortal
                     )
 
@@ -723,6 +726,7 @@ private fun SelectedDateInfoPanel(
     kind: CalendarDayKind,
     record: AttendanceRecord?,
     holiday: HolidayRecord?,
+    dailyLog: DailyLogEntry?,
     onOpenMagangHubPortal: () -> Unit
 ) {
     val accent = kindAccentColor(kind)
@@ -794,6 +798,29 @@ private fun SelectedDateInfoPanel(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            if (dailyLog != null && (
+                dailyLog.activityLog.isNotBlank() ||
+                    dailyLog.lessonLearned.isNotBlank() ||
+                    dailyLog.obstacles.isNotBlank()
+                )
+            ) {
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = accent.copy(alpha = 0.22f))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (dailyLog.activityLog.isNotBlank()) {
+                        DailyLogDetailBlock("Uraian Aktivitas", dailyLog.activityLog)
+                    }
+                    if (dailyLog.lessonLearned.isNotBlank()) {
+                        DailyLogDetailBlock("Pembelajaran yang Diperoleh", dailyLog.lessonLearned)
+                    }
+                    if (dailyLog.obstacles.isNotBlank()) {
+                        DailyLogDetailBlock("Kendala yang Dialami", dailyLog.obstacles)
+                    }
+                }
+            }
+
             if (kind == CalendarDayKind.TODAY_UNFILLED || kind == CalendarDayKind.REJECTED) {
                 Spacer(modifier = Modifier.height(10.dp))
                 Button(
@@ -815,6 +842,33 @@ private fun SelectedDateInfoPanel(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun DailyLogDetailBlock(
+    title: String,
+    body: String
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = body.trim(),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

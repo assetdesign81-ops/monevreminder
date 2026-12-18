@@ -17,14 +17,20 @@ import id.maganghub.reminder.R
 import id.maganghub.reminder.alarm.NotificationActionReceiver
 import id.maganghub.reminder.data.EscalationLevel
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 object ReminderNotificationManager {
 
     const val CHANNEL_ID = "maganghub_attendance_reminder"
     const val UPDATE_CHANNEL_ID = "maganghub_app_updates"
+    const val MENTOR_CHANNEL_ID = "maganghub_mentor_status"
     const val NOTIFICATION_ID = 2026
     const val SESSION_NOTIFICATION_ID = 2027
     const val UPDATE_NOTIFICATION_ID = 2028
+    const val MENTOR_APPROVED_NOTIFICATION_ID = 2029
+    const val MENTOR_REJECTED_NOTIFICATION_ID = 2030
+    const val ANNOUNCEMENT_NOTIFICATION_ID = 2031
 
     fun ensureChannel(context: Context) {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -47,6 +53,15 @@ object ReminderNotificationManager {
             description = "Notifikasi saat tersedia versi terbaru MagangHub Reminder."
         }
         manager.createNotificationChannel(updateChannel)
+
+        val mentorChannel = NotificationChannel(
+            MENTOR_CHANNEL_ID,
+            "Persetujuan Mentor & Pengumuman",
+            NotificationManager.IMPORTANCE_DEFAULT
+        ).apply {
+            description = "Notifikasi saat laporan disetujui/ditolak mentor atau ada pengumuman baru MagangHub."
+        }
+        manager.createNotificationChannel(mentorChannel)
     }
 
     fun hasNotificationPermission(context: Context): Boolean {
@@ -190,6 +205,99 @@ object ReminderNotificationManager {
             .build()
 
         NotificationManagerCompat.from(context).notify(UPDATE_NOTIFICATION_ID, notification)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showMentorApprovalNotification(context: Context, dates: List<LocalDate>) {
+        if (dates.isEmpty()) return
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return
+
+        val formattedDates = formatShortDateList(dates)
+        val openAppPendingIntent = createOpenAppPendingIntent(context, 3021)
+        val title = if (dates.size == 1) "Laporan Disetujui Mentor!" else "${dates.size} Laporan Disetujui Mentor!"
+        val body = "Laporan kehadiran tanggal $formattedDates sudah disetujui mentor di MagangHub."
+
+        val notification = NotificationCompat.Builder(context, MENTOR_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_check_done)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openAppPendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(MENTOR_APPROVED_NOTIFICATION_ID, notification)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showMentorRejectionNotification(context: Context, dates: List<LocalDate>) {
+        if (dates.isEmpty()) return
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return
+
+        val formattedDates = formatShortDateList(dates)
+        val openPortalIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_PORTAL, true)
+        }
+        val openPortalPendingIntent = PendingIntent.getActivity(
+            context,
+            3022,
+            openPortalIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val body = "Laporan tanggal $formattedDates ditolak atau perlu revisi mentor. Tap untuk segera periksa di MagangHub."
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Laporan Perlu Revisi!")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(openPortalPendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(MENTOR_REJECTED_NOTIFICATION_ID, notification)
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showNewAnnouncementNotification(context: Context, latestTitle: String, newCount: Int) {
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return
+
+        val openAppPendingIntent = createOpenAppPendingIntent(context, 3023)
+        val title = if (newCount == 1) "Pengumuman Baru MagangHub" else "$newCount Pengumuman Baru MagangHub"
+        val notification = NotificationCompat.Builder(context, MENTOR_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(latestTitle)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(latestTitle))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(openAppPendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(ANNOUNCEMENT_NOTIFICATION_ID, notification)
+    }
+
+    private fun createOpenAppPendingIntent(context: Context, requestCode: Int): PendingIntent {
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            context,
+            requestCode,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun formatShortDateList(dates: List<LocalDate>): String {
+        val fmt = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("id-ID"))
+        return dates.sorted().joinToString(", ") { it.format(fmt) }
     }
 
     fun dismissReminder(context: Context) {

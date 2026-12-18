@@ -2,9 +2,11 @@ package id.maganghub.reminder
 
 import id.maganghub.reminder.data.AttendanceRecord
 import id.maganghub.reminder.data.AttendanceRecordState
+import id.maganghub.reminder.data.DailyDraft
 import id.maganghub.reminder.data.HolidayRecord
 import id.maganghub.reminder.data.MagangHubConstants
 import id.maganghub.reminder.network.MagangHubApiClient
+import id.maganghub.reminder.sync.MagangHubSyncManager
 import id.maganghub.reminder.ui.CalendarDayKind
 import id.maganghub.reminder.ui.InternshipPeriodCalculator
 import id.maganghub.reminder.ui.classifyCalendarDay
@@ -147,5 +149,41 @@ class AttendanceCalendarTest {
                 userRegencyCode = "3174"
             )
         )
+    }
+
+    @Test
+    fun detectsNewlyApprovedAndRejectedMentorStatuses() {
+        val d15 = LocalDate.of(2026, 12, 15)
+        val d16 = LocalDate.of(2026, 12, 16)
+        val d17 = LocalDate.of(2026, 12, 17)
+
+        val previous = mapOf(
+            d15 to AttendanceRecord(d15, "PRESENT", "APPROVED", AttendanceRecordState.PRESENT_APPROVED),
+            d16 to AttendanceRecord(d16, "PRESENT", "SUBMITTED", AttendanceRecordState.PRESENT_PENDING),
+            d17 to AttendanceRecord(d17, "PRESENT", "SUBMITTED", AttendanceRecordState.PRESENT_PENDING)
+        )
+        val latest = listOf(
+            AttendanceRecord(d15, "PRESENT", "APPROVED", AttendanceRecordState.PRESENT_APPROVED),
+            AttendanceRecord(d16, "PRESENT", "APPROVED", AttendanceRecordState.PRESENT_APPROVED),
+            AttendanceRecord(d17, "PRESENT", "REJECTED", AttendanceRecordState.REJECTED)
+        )
+
+        val (approved, rejected) = MagangHubSyncManager.detectMentorStatusChanges(previous, latest)
+        assertEquals(listOf(d16), approved)
+        assertEquals(listOf(d17), rejected)
+    }
+
+    @Test
+    fun checksDailyDraftMinimum100CharReadiness() {
+        val shortText = "a".repeat(99)
+        val validText = "a".repeat(100)
+
+        val incomplete = DailyDraft(activity = validText, learning = shortText, obstacles = validText)
+        assertTrue(incomplete.isActivityReady)
+        assertFalse(incomplete.isLearningReady)
+        assertFalse(incomplete.isAllReady)
+
+        val complete = DailyDraft(activity = validText, learning = validText, obstacles = validText)
+        assertTrue(complete.isAllReady)
     }
 }

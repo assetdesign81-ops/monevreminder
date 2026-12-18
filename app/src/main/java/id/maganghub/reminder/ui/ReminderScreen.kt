@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import id.maganghub.reminder.alarm.ReminderScheduleCalculator
 import id.maganghub.reminder.data.AccountTrackingSnapshot
 import id.maganghub.reminder.data.AppUpdateInfo
+import id.maganghub.reminder.data.DailyDraft
 import id.maganghub.reminder.data.EscalationLevel
 import id.maganghub.reminder.data.MagangHubConstants
 import id.maganghub.reminder.data.ReminderTime
@@ -123,6 +124,10 @@ fun ReminderScreen(
     onRequestNotificationPermission: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
     onOpenMagangHubPortal: () -> Unit,
+    onAutoFillDraftToMagangHub: () -> Unit,
+    onDraftChange: (DailyDraft) -> Unit,
+    onClearDraft: () -> Unit,
+    onMarkAnnouncementsRead: (Set<Long>) -> Unit,
     onSyncNow: (Boolean, ((String) -> Unit)?) -> Unit,
     onDisconnectAccount: () -> Unit,
     onPinWidget: () -> Boolean,
@@ -330,12 +335,40 @@ fun ReminderScreen(
             }
 
             item {
+                DailyDraftCard(
+                    draft = uiState.dailyDraft,
+                    onDraftChange = onDraftChange,
+                    onClearDraft = {
+                        onClearDraft()
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Draft laporan harian dikosongkan.")
+                        }
+                    },
+                    onAutoFillToMagangHub = onAutoFillDraftToMagangHub,
+                    onCopiedMessage = { msg ->
+                        scope.launch { snackbarHostState.showSnackbar(msg) }
+                    }
+                )
+            }
+
+            if (uiState.announcements.isNotEmpty()) {
+                item {
+                    AnnouncementsCard(
+                        announcements = uiState.announcements,
+                        readIds = uiState.readAnnouncementIds,
+                        onMarkRead = onMarkAnnouncementsRead
+                    )
+                }
+            }
+
+            item {
                 AttendanceCalendarCard(
                     today = today,
                     activeDays = uiState.settings.activeDays,
                     attendedDates = uiState.attendedDates,
                     attendanceRecords = uiState.attendanceRecords,
                     holidays = uiState.holidays,
+                    dailyLogs = uiState.dailyLogs,
                     internshipStartDate = uiState.tracking.profile?.internshipStartDate,
                     internshipEndDate = uiState.tracking.profile?.internshipEndDate,
                     onOpenMagangHubPortal = onOpenMagangHubPortal

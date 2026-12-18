@@ -11,6 +11,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import id.maganghub.reminder.alarm.ReminderScheduler
 import id.maganghub.reminder.data.AccountProfile
+import id.maganghub.reminder.data.AttendanceRecord
+import id.maganghub.reminder.data.AttendanceRecordState
 import id.maganghub.reminder.data.ReminderRepository
 import id.maganghub.reminder.data.TrackingStatus
 import id.maganghub.reminder.network.ApiResult
@@ -92,6 +94,7 @@ object MagangHubSyncManager {
         if (profile.participantId.isNotBlank()) {
             val rangeStart = profile.internshipStartDate ?: home.date.minusDays(35)
             val rangeEnd = profile.internshipEndDate ?: home.date.plusDays(35)
+            val previousRecords = repository.loadAttendanceRecords()
             val recordsResult = MagangHubApiClient.fetchAttendanceRecords(
                 context = appContext,
                 participantId = profile.participantId,
@@ -99,13 +102,60 @@ object MagangHubSyncManager {
                 endDate = rangeEnd
             )
             if (recordsResult is ApiResult.Success) {
+                if (previousRecords.isNotEmpty()) {
+                    val (newlyApproved, newlyRejected) = detectMentorStatusChanges(
+                        previousRecords = previousRecords,
+                        latestRecords = recordsResult.value
+                    )
+                    if (newlyApproved.isNotEmpty()) {
+                        ReminderNotificationManager.showMentorApprovalNotification(appContext, newlyApproved)
+                    }
+                    if (newlyRejected.isNotEmpty()) {
+                        ReminderNotificationManager.showMentorRejectionNotification(appContext, newlyRejected)
+                    }
+                }
                 repository.saveAttendanceRecords(recordsResult.value)
                 repository.mergeAttendedDates(
                     recordsResult.value
-                        .filter { it.state != id.maganghub.reminder.data.AttendanceRecordState.ABSENT }
+                        .filter { it.state != AttendanceRecordState.ABSENT }
                         .map { it.date }
                         .toSet()
                 )
+            }
+
+            // Fetch submitted daily logs across months from internship start up to current month
+            val logMonths = buildMonthsToFetch(
+                startDate = profile.internshipStartDate ?: home.date.minusMonths(1),
+                upToDate = home.date
+            )
+            val logsResult = MagangHubApiClient.fetchDailyLogs(
+                context = appContext,
+                participantId = profile.participantId,
+                monthStarts = logMonths
+            )
+            if (logsResult is ApiResult.Success) {
+                repository.saveDailyLogs(logsResult.value)
+            }
+        }
+
+        // Fetch Kemnaker/MagangHub announcements and notify if brand-new ones arrive
+        val announcementsResult = MagangHubApiClient.fetchAnnouncements(appContext)
+        if (announcementsResult is ApiResult.Success) {
+            val knownIds = repository.loadKnownAnnouncementIds()
+            val latest = announcementsResult.value
+            if (knownIds.isNotEmpty()) {
+                val brandNew = latest.filter { it.id !in knownIds }
+                if (brandNew.isNotEmpty()) {
+                    ReminderNotificationManager.showNewAnnouncementNotification(
+                        context = appContext,
+                        latestTitle = brandNew.first().title,
+                        newCount = brandNew.size
+                    )
+                }
+            }
+            repository.saveAnnouncements(latest)
+            if (latest.isNotEmpty()) {
+                repository.saveKnownAnnouncementIds(knownIds + latest.map { it.id })
             }
         }
 
@@ -225,6 +275,48 @@ object MagangHubSyncManager {
             displayName = profile.displayName,
             date = home.date
         )
+    }
+
+    fun detectMentorStatusChanges(
+        previousRecords: Map<LocalDate, AttendanceRecord>,
+        latestRecords: List<AttendanceRecord>
+    ): Pair<List<LocalDate>, List<LocalDate>> {
+        val newlyApproved = mutableListOf<LocalDate>()
+        val newlyRejected = mutableListOf<LocalDate>()
+
+        latestRecords.forEach { current ->
+            val previous = previousRecords[current.date]
+            val wasPending = previous == null ||
+                previous.state == AttendanceRecordState.PRESENT_PENDING ||
+                previous.state == AttendanceRecordState.LEAVE_PENDING
+            val isNowApproved = current.state == AttendanceRecordState.PRESENT_APPROVED ||
+                current.state == AttendanceRecordState.LEAVE_APPROVED
+
+            if (previous != null && wasPending && isNowApproved) {
+                newlyApproved.add(current.date)
+            }
+            if (current.state == AttendanceRecordState.REJECTED &&
+                previous?.state != AttendanceRecordState.REJECTED
+            ) {
+                newlyRejected.add(current.date)
+            }
+        }
+
+        return Pair(newlyApproved.sorted(), newlyRejected.sorted())
+    }
+
+    private fun buildMonthsToFetch(startDate: LocalDate, upToDate: LocalDate): List<LocalDate> {
+        val months = mutableListOf<LocalDate>()
+        var cursor = startDate.withDayOfMonth(1)
+        val limit = upToDate.withDayOfMonth(1)
+        while (!cursor.isAfter(limit) && months.size < 8) {
+            months.add(cursor)
+            cursor = cursor.plusMonths(1)
+        }
+        if (months.isEmpty()) {
+            months.add(limit)
+        }
+        return months
     }
 
     fun disconnectAccount(context: Context) {

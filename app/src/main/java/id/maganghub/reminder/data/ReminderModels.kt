@@ -107,6 +107,35 @@ data class HolidayRecord(
     val justification: String = ""
 )
 
+data class DailyLogEntry(
+    val date: LocalDate,
+    val activityLog: String,
+    val lessonLearned: String,
+    val obstacles: String
+)
+
+data class DailyDraft(
+    val date: LocalDate = LocalDate.now(),
+    val activity: String = "",
+    val learning: String = "",
+    val obstacles: String = ""
+) {
+    val isActivityReady: Boolean get() = activity.trim().length >= 100
+    val isLearningReady: Boolean get() = learning.trim().length >= 100
+    val isObstaclesReady: Boolean get() = obstacles.trim().length >= 100
+    val isAllReady: Boolean get() = isActivityReady && isLearningReady && isObstaclesReady
+    val hasAnyContent: Boolean
+        get() = activity.isNotBlank() || learning.isNotBlank() || obstacles.isNotBlank()
+}
+
+data class AnnouncementItem(
+    val id: Long,
+    val title: String,
+    val content: String,
+    val type: String = "INFO",
+    val createdAt: String = ""
+)
+
 data class AccountTrackingSnapshot(
     val profile: AccountProfile? = null,
     val status: TrackingStatus = TrackingStatus.NOT_CONNECTED,
@@ -151,6 +180,10 @@ data class ReminderUiState(
     val skippedDates: Set<LocalDate> = emptySet(),
     val attendanceRecords: Map<LocalDate, AttendanceRecord> = emptyMap(),
     val holidays: Map<LocalDate, HolidayRecord> = emptyMap(),
+    val dailyLogs: Map<LocalDate, DailyLogEntry> = emptyMap(),
+    val dailyDraft: DailyDraft = DailyDraft(),
+    val announcements: List<AnnouncementItem> = emptyList(),
+    val readAnnouncementIds: Set<Long> = emptySet(),
     val todayAttendedTime: String? = null,
     val nextAlarm: ScheduledAlarm? = null,
     val isSyncing: Boolean = false,

@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -55,6 +56,8 @@ import id.maganghub.reminder.ui.theme.MagangHubReminderTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.time.LocalDate
 
 class WebViewActivity : ComponentActivity() {
 
@@ -62,6 +65,8 @@ class WebViewActivity : ComponentActivity() {
     private var loadingProgress by mutableIntStateOf(0)
     private var statusSubtitle by mutableStateOf("Login akun SIAPkerja ID / isi absen")
     private var syncJob: Job? = null
+    private var autoFillPending: Boolean = false
+    private var hasSavedDraft by mutableStateOf(false)
 
     @Volatile
     private var lastProfileJson: String? = null
@@ -91,6 +96,8 @@ class WebViewActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         val initialUrl = intent.getStringExtra(EXTRA_URL) ?: MagangHubConstants.DASHBOARD_URL
+        autoFillPending = intent.getBooleanExtra(EXTRA_AUTO_FILL_DRAFT, false)
+        hasSavedDraft = ReminderRepository(this).loadDailyDraft().hasAnyContent
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -135,6 +142,14 @@ class WebViewActivity : ComponentActivity() {
                                 }
                             },
                             actions = {
+                                if (hasSavedDraft) {
+                                    IconButton(onClick = { injectDraftAutoFill(webViewRef) }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.AutoFixHigh,
+                                            contentDescription = "Tempel Draft Laporan"
+                                        )
+                                    }
+                                }
                                 IconButton(onClick = { webViewRef?.reload() }) {
                                     Icon(
                                         imageVector = Icons.Rounded.Refresh,
@@ -256,6 +271,10 @@ class WebViewActivity : ComponentActivity() {
                     if (url != null && url.startsWith(MagangHubConstants.ORIGIN_URL)) {
                         view?.evaluateJavascript(JS_NETWORK_HOOK, null)
                         view?.evaluateJavascript(JS_ACTIVE_SYNC, null)
+                        if (autoFillPending && url.contains("/dashboard/riwayat")) {
+                            autoFillPending = false
+                            injectDraftAutoFill(view)
+                        }
                         triggerDebouncedNativeSync()
                     }
                 }
@@ -285,6 +304,81 @@ class WebViewActivity : ComponentActivity() {
             lastHomeJson = json
             applyWebPayloadsOnMain()
         }
+
+        @JavascriptInterface
+        fun onDraftAutoFilled(filledCount: Int) {
+            runOnUiThread {
+                statusSubtitle = if (filledCount > 0) {
+                    "Draft ditempel ke $filledCount kolom · Cek lokasi & Kirim!"
+                } else {
+                    "Buka form 'Isi Laporan Hari Ini' lalu tap ikon tongkat untuk tempel draft"
+                }
+            }
+        }
+    }
+
+    private fun injectDraftAutoFill(view: WebView?) {
+        val targetView = view ?: return
+        val draft = ReminderRepository(this).loadDailyDraft()
+        if (!draft.hasAnyContent) {
+            statusSubtitle = "Draft masih kosong"
+            return
+        }
+
+        val activityLiteral = JSONObject.quote(draft.activity)
+        val learningLiteral = JSONObject.quote(draft.learning)
+        val obstaclesLiteral = JSONObject.quote(draft.obstacles)
+
+        val js = """
+            (function() {
+              var values = {
+                activity: $activityLiteral,
+                learning: $learningLiteral,
+                obstacles: $obstaclesLiteral
+              };
+              var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+              function applyValue(el, val) {
+                if (!el || !val) return false;
+                setter.call(el, val);
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+                return true;
+              }
+              function tryFill() {
+                var areas = Array.prototype.slice.call(document.querySelectorAll('textarea'));
+                if (areas.length < 3) return false;
+                var filled = 0;
+                var matchedAct = null, matchedLearn = null, matchedObs = null;
+                areas.forEach(function(el) {
+                  var ph = String(el.getAttribute('placeholder') || '').toLowerCase();
+                  if (ph.indexOf('aktivitas') !== -1) matchedAct = el;
+                  else if (ph.indexOf('pembelajaran') !== -1 || ph.indexOf('ilmu') !== -1) matchedLearn = el;
+                  else if (ph.indexOf('kendala') !== -1 || ph.indexOf('hambatan') !== -1) matchedObs = el;
+                });
+                if (!matchedAct) matchedAct = areas[0];
+                if (!matchedLearn) matchedLearn = areas[1];
+                if (!matchedObs) matchedObs = areas[2];
+                if (applyValue(matchedAct, values.activity)) filled++;
+                if (applyValue(matchedLearn, values.learning)) filled++;
+                if (applyValue(matchedObs, values.obstacles)) filled++;
+                if (window.MagangHubBridge) window.MagangHubBridge.onDraftAutoFilled(filled);
+                return true;
+              }
+              if (tryFill()) return;
+              var attempts = 0;
+              var timer = setInterval(function() {
+                attempts++;
+                if (tryFill() || attempts >= 25) {
+                  clearInterval(timer);
+                  if (attempts >= 25 && window.MagangHubBridge) {
+                    window.MagangHubBridge.onDraftAutoFilled(0);
+                  }
+                }
+              }, 450);
+            })();
+        """.trimIndent()
+
+        targetView.evaluateJavascript(js, null)
     }
 
     private fun applyWebPayloadsOnMain() {
@@ -351,11 +445,21 @@ class WebViewActivity : ComponentActivity() {
 
     companion object {
         private const val EXTRA_URL = "extra_url"
+        private const val EXTRA_AUTO_FILL_DRAFT = "extra_auto_fill_draft"
 
-        fun createIntent(context: Context, url: String = MagangHubConstants.DASHBOARD_URL): Intent {
+        fun createIntent(
+            context: Context,
+            url: String = MagangHubConstants.DASHBOARD_URL,
+            autoFillDraft: Boolean = false
+        ): Intent {
             return Intent(context, WebViewActivity::class.java).apply {
                 putExtra(EXTRA_URL, url)
+                putExtra(EXTRA_AUTO_FILL_DRAFT, autoFillDraft)
             }
+        }
+
+        fun createTodayReportUrl(date: LocalDate = LocalDate.now()): String {
+            return "${MagangHubConstants.ORIGIN_URL}/dashboard/riwayat?date=$date&view=edit"
         }
 
         // Captures Authorization headers + JSON responses from MagangHub's own fetch/XHR calls
