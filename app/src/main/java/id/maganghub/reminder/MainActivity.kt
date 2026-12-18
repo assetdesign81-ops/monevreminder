@@ -97,7 +97,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshLocalState()
-        if (MagangHubApiClient.hasSessionCookies()) {
+        if (MagangHubApiClient.hasSessionData(this)) {
             triggerLiveSync(silent = true)
         }
     }

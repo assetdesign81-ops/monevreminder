@@ -5,9 +5,11 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.webkit.CookieManager
 import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -44,7 +46,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import id.maganghub.reminder.data.MagangHubConstants
+import id.maganghub.reminder.data.ReminderRepository
 import id.maganghub.reminder.data.TrackingStatus
+import id.maganghub.reminder.network.MagangHubApiClient
 import id.maganghub.reminder.sync.MagangHubSyncManager
 import id.maganghub.reminder.sync.SyncOutcome
 import id.maganghub.reminder.ui.theme.MagangHubReminderTheme
@@ -58,6 +62,11 @@ class WebViewActivity : ComponentActivity() {
     private var loadingProgress by mutableIntStateOf(0)
     private var statusSubtitle by mutableStateOf("Login akun SIAPkerja ID / isi absen")
     private var syncJob: Job? = null
+
+    @Volatile
+    private var lastProfileJson: String? = null
+    @Volatile
+    private var lastHomeJson: String? = null
 
     private var pendingGeoOrigin: String? = null
     private var pendingGeoCallback: GeolocationPermissions.Callback? = null
@@ -173,6 +182,7 @@ class WebViewActivity : ComponentActivity() {
 
         return WebView(context).apply {
             cookieManager.setAcceptThirdPartyCookies(this, true)
+            addJavascriptInterface(MagangHubJsBridge(), "MagangHubBridge")
 
             settings.apply {
                 javaScriptEnabled = true
@@ -225,42 +235,103 @@ class WebViewActivity : ComponentActivity() {
                     return false
                 }
 
+                override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    super.onPageStarted(view, url, favicon)
+                    if (url != null && url.startsWith(MagangHubConstants.ORIGIN_URL)) {
+                        view?.evaluateJavascript(JS_NETWORK_HOOK, null)
+                    }
+                }
+
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     CookieManager.getInstance().flush()
                     if (url != null && url.startsWith(MagangHubConstants.ORIGIN_URL)) {
-                        triggerDebouncedSync()
+                        view?.evaluateJavascript(JS_NETWORK_HOOK, null)
+                        view?.evaluateJavascript(JS_ACTIVE_SYNC, null)
+                        triggerDebouncedNativeSync()
                     }
                 }
             }
         }
     }
 
-    private fun triggerDebouncedSync() {
+    private inner class MagangHubJsBridge {
+        @JavascriptInterface
+        fun onAuthToken(token: String) {
+            val cleaned = token.trim()
+            if (cleaned.isNotEmpty()) {
+                ReminderRepository(applicationContext).saveAccessToken(cleaned)
+            }
+        }
+
+        @JavascriptInterface
+        fun onProfileJson(json: String) {
+            if (json.isBlank()) return
+            lastProfileJson = json
+            applyWebPayloadsOnMain()
+        }
+
+        @JavascriptInterface
+        fun onHomeJson(json: String) {
+            if (json.isBlank()) return
+            lastHomeJson = json
+            applyWebPayloadsOnMain()
+        }
+    }
+
+    private fun applyWebPayloadsOnMain() {
+        CookieManager.getInstance().flush()
+        val outcome = MagangHubSyncManager.applyCapturedWebPayloads(
+            context = applicationContext,
+            profileJson = lastProfileJson,
+            homeJson = lastHomeJson
+        )
+        if (outcome != null) {
+            runOnUiThread {
+                updateSubtitleFromOutcome(outcome)
+            }
+        }
+    }
+
+    private fun triggerDebouncedNativeSync() {
         syncJob?.cancel()
         syncJob = lifecycleScope.launch {
-            delay(800L)
+            delay(1500L)
             CookieManager.getInstance().flush()
             when (val outcome = MagangHubSyncManager.syncNow(this@WebViewActivity)) {
-                is SyncOutcome.Synced -> {
-                    val badge = when (outcome.status) {
-                        TrackingStatus.ATTENDED -> "Sudah Absen ✓"
-                        TrackingStatus.HOLIDAY_OR_OFF -> "Hari Libur"
-                        else -> "Belum Absen"
-                    }
-                    statusSubtitle = "Terhubung: ${outcome.displayName} · $badge"
-                }
+                is SyncOutcome.Synced -> updateSubtitleFromOutcome(outcome)
                 is SyncOutcome.SessionExpired -> {
-                    statusSubtitle = "Silakan login ke SIAPkerja ID"
+                    // Only show login prompt if WebView JS bridge hasn't already synced the profile
+                    if (lastProfileJson == null) {
+                        statusSubtitle = "Silakan login ke SIAPkerja ID"
+                    }
                 }
                 else -> Unit
             }
         }
     }
 
+    private fun updateSubtitleFromOutcome(outcome: SyncOutcome.Synced) {
+        val badge = when (outcome.status) {
+            TrackingStatus.ATTENDED -> "Sudah Absen ✓"
+            TrackingStatus.HOLIDAY_OR_OFF -> "Hari Libur"
+            else -> "Belum Absen"
+        }
+        statusSubtitle = "Terhubung: ${outcome.displayName} · $badge"
+    }
+
     private fun finishWithSync() {
         CookieManager.getInstance().flush()
-        MagangHubSyncManager.enqueueImmediateSync(this)
+        if (lastProfileJson != null && lastHomeJson != null) {
+            MagangHubSyncManager.applyCapturedWebPayloads(
+                context = applicationContext,
+                profileJson = lastProfileJson,
+                homeJson = lastHomeJson
+            )
+        }
+        if (MagangHubApiClient.hasSessionData(this)) {
+            MagangHubSyncManager.enqueueImmediateSync(this)
+        }
         finish()
     }
 
@@ -278,5 +349,145 @@ class WebViewActivity : ComponentActivity() {
                 putExtra(EXTRA_URL, url)
             }
         }
+
+        // Captures Authorization headers + JSON responses from MagangHub's own fetch/XHR calls
+        private val JS_NETWORK_HOOK = """
+            (function() {
+              if (window.__mhBridgeHooked) return;
+              window.__mhBridgeHooked = true;
+              var bridge = window.MagangHubBridge;
+              if (!bridge) return;
+
+              function reportToken(val) {
+                if (typeof val === 'string' && val.length > 20) {
+                  window.__mhCapturedAuth = val;
+                  try { bridge.onAuthToken(val); } catch (e) {}
+                }
+              }
+
+              function inspectHeaders(headers) {
+                if (!headers) return;
+                try {
+                  if (typeof headers.forEach === 'function') {
+                    headers.forEach(function(v, k) {
+                      if (String(k).toLowerCase() === 'authorization') reportToken(v);
+                    });
+                  } else if (Array.isArray(headers)) {
+                    headers.forEach(function(pair) {
+                      if (pair && String(pair[0]).toLowerCase() === 'authorization') reportToken(pair[1]);
+                    });
+                  } else if (typeof headers === 'object') {
+                    Object.keys(headers).forEach(function(k) {
+                      if (String(k).toLowerCase() === 'authorization') reportToken(headers[k]);
+                    });
+                  }
+                } catch (e) {}
+              }
+
+              function handleApiBody(url, text) {
+                if (!url || !text) return;
+                try {
+                  if (url.indexOf('/api/v1/users/me/home') !== -1) {
+                    bridge.onHomeJson(text);
+                  } else if (url.indexOf('/api/v1/users/me') !== -1 && url.indexOf('/announcements') === -1) {
+                    bridge.onProfileJson(text);
+                  } else if (url.indexOf('/api/v1/auth/refresh') !== -1) {
+                    var parsed = JSON.parse(text);
+                    var tok = (parsed && parsed.data && (parsed.data.access_token || parsed.data.token))
+                      || (parsed && (parsed.access_token || parsed.token));
+                    if (tok) reportToken(tok);
+                  }
+                } catch (e) {}
+              }
+
+              var origFetch = window.fetch;
+              if (typeof origFetch === 'function') {
+                window.fetch = function(input, init) {
+                  var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                  if (init && init.headers) inspectHeaders(init.headers);
+                  if (input && input.headers) inspectHeaders(input.headers);
+                  return origFetch.apply(this, arguments).then(function(res) {
+                    try {
+                      if (res && res.ok && reqUrl.indexOf('monev-api.maganghub.kemnaker.go.id') !== -1) {
+                        res.clone().text().then(function(t) { handleApiBody(reqUrl, t); }).catch(function(){});
+                      }
+                    } catch (e) {}
+                    return res;
+                  });
+                };
+              }
+
+              var origOpen = XMLHttpRequest.prototype.open;
+              var origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
+              var origSend = XMLHttpRequest.prototype.send;
+              XMLHttpRequest.prototype.open = function(method, url) {
+                this.__mhUrl = url;
+                return origOpen.apply(this, arguments);
+              };
+              XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
+                if (String(name).toLowerCase() === 'authorization') reportToken(value);
+                return origSetHeader.apply(this, arguments);
+              };
+              XMLHttpRequest.prototype.send = function() {
+                this.addEventListener('load', function() {
+                  if (this.status >= 200 && this.status < 300 && this.__mhUrl &&
+                      String(this.__mhUrl).indexOf('monev-api.maganghub.kemnaker.go.id') !== -1) {
+                    handleApiBody(String(this.__mhUrl), this.responseText);
+                  }
+                });
+                return origSend.apply(this, arguments);
+              };
+            })();
+        """.trimIndent()
+
+        // Actively scans storage for any JWT token and calls /users/me & /users/me/home from WebView
+        private val JS_ACTIVE_SYNC = """
+            (function() {
+              var bridge = window.MagangHubBridge;
+              if (!bridge) return;
+
+              var jwtRegex = /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/;
+              function scanStorage(storage) {
+                if (!storage) return null;
+                try {
+                  for (var i = 0; i < storage.length; i++) {
+                    var key = storage.key(i);
+                    var val = storage.getItem(key);
+                    if (!val) continue;
+                    var match = String(val).match(jwtRegex);
+                    if (match && match[0]) return match[0];
+                  }
+                } catch (e) {}
+                return null;
+              }
+
+              var foundToken = window.__mhCapturedAuth || scanStorage(window.localStorage) || scanStorage(window.sessionStorage);
+              if (foundToken) {
+                try { bridge.onAuthToken(foundToken); } catch (e) {}
+              }
+
+              function buildHeaders(tok) {
+                var h = { 'Accept': 'application/json' };
+                if (tok) {
+                  h['Authorization'] = tok.indexOf('Bearer ') === 0 ? tok : ('Bearer ' + tok);
+                }
+                return h;
+              }
+
+              function fetchBoth(tok) {
+                var opts = { method: 'GET', credentials: 'include', headers: buildHeaders(tok) };
+                fetch('https://monev-api.maganghub.kemnaker.go.id/api/v1/users/me', opts)
+                  .then(function(r) { return r.ok ? r.text() : null; })
+                  .then(function(t) { if (t) bridge.onProfileJson(t); })
+                  .catch(function(){});
+                fetch('https://monev-api.maganghub.kemnaker.go.id/api/v1/users/me/home', opts)
+                  .then(function(r) { return r.ok ? r.text() : null; })
+                  .then(function(t) { if (t) bridge.onHomeJson(t); })
+                  .catch(function(){});
+              }
+
+              fetchBoth(foundToken);
+            })();
+        """.trimIndent()
     }
 }

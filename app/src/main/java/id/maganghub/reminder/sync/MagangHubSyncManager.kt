@@ -10,9 +10,11 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import id.maganghub.reminder.alarm.ReminderScheduler
+import id.maganghub.reminder.data.AccountProfile
 import id.maganghub.reminder.data.ReminderRepository
 import id.maganghub.reminder.data.TrackingStatus
 import id.maganghub.reminder.network.ApiResult
+import id.maganghub.reminder.network.HomeStatusResponse
 import id.maganghub.reminder.network.MagangHubApiClient
 import id.maganghub.reminder.notification.ReminderNotificationManager
 import id.maganghub.reminder.widget.MagangHubWidgetProvider
@@ -43,7 +45,7 @@ object MagangHubSyncManager {
         val appContext = context.applicationContext
         val repository = ReminderRepository(appContext)
 
-        if (!MagangHubApiClient.hasSessionCookies()) {
+        if (!MagangHubApiClient.hasSessionData(appContext)) {
             val snapshot = repository.loadTrackingSnapshot()
             if (snapshot.profile != null) {
                 repository.markSessionExpired()
@@ -54,7 +56,7 @@ object MagangHubSyncManager {
             return@withContext SyncOutcome.NotConnected
         }
 
-        val profileResult = MagangHubApiClient.fetchUserProfile()
+        val profileResult = MagangHubApiClient.fetchUserProfile(appContext)
         val profile = when (profileResult) {
             is ApiResult.Success -> profileResult.value
             is ApiResult.Unauthorized -> {
@@ -69,7 +71,7 @@ object MagangHubSyncManager {
             }
         }
 
-        val homeResult = MagangHubApiClient.fetchHomeStatus()
+        val homeResult = MagangHubApiClient.fetchHomeStatus(appContext)
         val home = when (homeResult) {
             is ApiResult.Success -> homeResult.value
             is ApiResult.Unauthorized -> {
@@ -84,9 +86,73 @@ object MagangHubSyncManager {
             }
         }
 
+        val outcome = applyVerifiedState(appContext, profile, home)
+
+        // Best-effort fetch of last 7 days so the mini tracker reflects real MagangHub history
+        if (profile.participantId.isNotBlank()) {
+            val recentResult = MagangHubApiClient.fetchRecentAttendedDates(
+                context = appContext,
+                participantId = profile.participantId,
+                startDate = home.date.minusDays(7),
+                endDate = home.date
+            )
+            if (recentResult is ApiResult.Success) {
+                repository.mergeAttendedDates(recentResult.value)
+            }
+        }
+
+        outcome
+    }
+
+    /**
+     * Applies profile and/or home JSON captured directly inside WebViewActivity
+     * so login and attendance submissions reflect instantly on the app and Home Screen widget.
+     */
+    fun applyCapturedWebPayloads(
+        context: Context,
+        profileJson: String?,
+        homeJson: String?
+    ): SyncOutcome.Synced? {
+        val appContext = context.applicationContext
+        val repository = ReminderRepository(appContext)
+
+        val parsedProfile = profileJson?.let {
+            runCatching { MagangHubApiClient.parseUserProfileJson(it) }.getOrNull()
+        }
+        if (parsedProfile != null) {
+            repository.saveProfile(parsedProfile)
+            if (!repository.hasCustomActiveDays() && parsedProfile.offDays.isNotEmpty()) {
+                val activeFromServer = DayOfWeek.entries.filterNot { it in parsedProfile.offDays }.toSet()
+                if (activeFromServer.isNotEmpty()) {
+                    val currentSettings = repository.loadSettings()
+                    repository.saveSettings(currentSettings.copy(activeDays = activeFromServer))
+                }
+            }
+        }
+
+        val parsedHome = homeJson?.let {
+            runCatching { MagangHubApiClient.parseHomeStatusJson(it) }.getOrNull()
+        }
+
+        val effectiveProfile = parsedProfile ?: repository.loadTrackingSnapshot().profile
+        return if (effectiveProfile != null && parsedHome != null) {
+            applyVerifiedState(appContext, effectiveProfile, parsedHome)
+        } else if (parsedProfile != null) {
+            MagangHubWidgetProvider.updateAllWidgets(appContext)
+            null
+        } else {
+            null
+        }
+    }
+
+    private fun applyVerifiedState(
+        appContext: Context,
+        profile: AccountProfile,
+        home: HomeStatusResponse
+    ): SyncOutcome.Synced {
+        val repository = ReminderRepository(appContext)
         repository.saveProfile(profile)
 
-        // Apply server off_days automatically if user hasn't manually customized active days
         if (!repository.hasCustomActiveDays() && profile.offDays.isNotEmpty()) {
             val activeFromServer = DayOfWeek.entries.filterNot { it in profile.offDays }.toSet()
             if (activeFromServer.isNotEmpty()) {
@@ -122,23 +188,10 @@ object MagangHubSyncManager {
             errorMessage = null
         )
 
-        // Best-effort fetch of last 7 days so the mini tracker reflects real MagangHub history
-        if (profile.participantId.isNotBlank()) {
-            val recentResult = MagangHubApiClient.fetchRecentAttendedDates(
-                participantId = profile.participantId,
-                startDate = home.date.minusDays(7),
-                endDate = home.date
-            )
-            if (recentResult is ApiResult.Success) {
-                repository.mergeAttendedDates(recentResult.value)
-            }
-        }
-
-        // Re-evaluate alarm schedule: arm evening alarms if NOT_ATTENDED, cancel today's if ATTENDED
         ReminderScheduler.syncSchedule(appContext)
         MagangHubWidgetProvider.updateAllWidgets(appContext)
 
-        SyncOutcome.Synced(
+        return SyncOutcome.Synced(
             status = status,
             displayName = profile.displayName,
             date = home.date

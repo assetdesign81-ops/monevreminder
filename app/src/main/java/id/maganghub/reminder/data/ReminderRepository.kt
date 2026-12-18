@@ -164,8 +164,25 @@ class ReminderRepository(context: Context) {
             .apply()
     }
 
+    fun saveAccessToken(token: String?) {
+        val cleaned = token?.trim()?.removePrefix("Bearer ")?.removePrefix("bearer ")?.trim()
+        prefs.edit().apply {
+            if (cleaned.isNullOrBlank()) {
+                remove(KEY_ACCESS_TOKEN)
+            } else {
+                putString(KEY_ACCESS_TOKEN, cleaned)
+            }
+            apply()
+        }
+    }
+
+    fun getAccessToken(): String? {
+        return prefs.getString(KEY_ACCESS_TOKEN, null)?.takeIf { it.isNotBlank() }
+    }
+
     fun clearAccountData() {
         prefs.edit()
+            .remove(KEY_ACCESS_TOKEN)
             .remove(KEY_PROFILE_NAME)
             .remove(KEY_PROFILE_COMPANY)
             .remove(KEY_PROFILE_ROLE)
@@ -267,6 +284,7 @@ class ReminderRepository(context: Context) {
         private const val KEY_SKIPPED_DATES = "skipped_dates"
         private const val KEY_TIME_PREFIX = "attended_time_"
 
+        private const val KEY_ACCESS_TOKEN = "auth_access_token"
         private const val KEY_PROFILE_NAME = "profile_display_name"
         private const val KEY_PROFILE_COMPANY = "profile_company_name"
         private const val KEY_PROFILE_ROLE = "profile_job_role"
