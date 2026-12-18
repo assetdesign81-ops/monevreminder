@@ -46,9 +46,20 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.keystore"
+            KS_PATH="${{ runner.temp }}/release.keystore"
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KS_PATH"
+
+            # Verify keystore and auto-resolve the PrivateKeyEntry alias (Windows PFX may export a GUID alias)
+            DETECTED_ALIAS=$(keytool -list -keystore "$KS_PATH" -storepass "$KEYSTORE_PASSWORD" 2>/dev/null | grep 'PrivateKeyEntry' | head -n 1 | cut -d',' -f1 | xargs || true)
+            if [ -n "$DETECTED_ALIAS" ]; then
+              RESOLVED_ALIAS="$DETECTED_ALIAS"
+            else
+              RESOLVED_ALIAS="$KEY_ALIAS"
+            fi
+
             echo "signed=true" >> "$GITHUB_OUTPUT"
-            echo "keystore_path=${{ runner.temp }}/release.keystore" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=$KS_PATH" >> "$GITHUB_OUTPUT"
+            echo "resolved_alias=$RESOLVED_ALIAS" >> "$GITHUB_OUTPUT"
             echo "Release signing enabled."
           else
             echo "signed=false" >> "$GITHUB_OUTPUT"
@@ -60,7 +71,7 @@ jobs:
         env:
           RELEASE_KEYSTORE_PATH: ${{ steps.signing.outputs.keystore_path }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_ALIAS: ${{ steps.signing.outputs.resolved_alias }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           gradle assembleRelease
