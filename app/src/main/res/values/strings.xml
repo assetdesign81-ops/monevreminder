@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">MagangHub Reminder</string>
+    <string name="widget_name">Status Absen MagangHub</string>
+    <string name="widget_description">Menampilkan nama akun MagangHub dan status absen harian (merah jika belum isi, hijau jika sudah).</string>
+</resources>

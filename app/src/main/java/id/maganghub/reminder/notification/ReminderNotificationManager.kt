@@ -1,0 +1,189 @@
+package id.maganghub.reminder.notification
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import id.maganghub.reminder.MainActivity
+import id.maganghub.reminder.R
+import id.maganghub.reminder.alarm.NotificationActionReceiver
+import id.maganghub.reminder.data.EscalationLevel
+import java.time.LocalDate
+
+object ReminderNotificationManager {
+
+    const val CHANNEL_ID = "maganghub_attendance_reminder"
+    const val NOTIFICATION_ID = 2026
+    const val SESSION_NOTIFICATION_ID = 2027
+
+    fun ensureChannel(context: Context) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "Pengingat Absen MagangHub",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Pengingat berulang malam hari hingga absen MagangHub terdeteksi selesai."
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0L, 350L, 200L, 350L)
+        }
+        manager.createNotificationChannel(channel)
+    }
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showReminder(
+        context: Context,
+        targetDate: LocalDate,
+        escalationLevel: EscalationLevel,
+        displayName: String? = null,
+        slotIndex: Int = 0,
+        totalSlots: Int = 1,
+        isTest: Boolean = false
+    ): Boolean {
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return false
+
+        val (title, body) = buildNotificationCopy(
+            escalationLevel = escalationLevel,
+            displayName = displayName,
+            slotIndex = slotIndex,
+            totalSlots = totalSlots,
+            isTest = isTest
+        )
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openAppPendingIntent = PendingIntent.getActivity(
+            context,
+            3001,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val openPortalIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_PORTAL, true)
+        }
+        val openPortalPendingIntent = PendingIntent.getActivity(
+            context,
+            3002,
+            openPortalIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val markDoneIntent = Intent(context, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_MARK_ATTENDED
+            putExtra(NotificationActionReceiver.EXTRA_TARGET_DATE, targetDate.toString())
+        }
+        val markDonePendingIntent = PendingIntent.getBroadcast(
+            context,
+            3003,
+            markDoneIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setContentIntent(openAppPendingIntent)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(false)
+            .addAction(
+                R.drawable.ic_open_web,
+                "Isi Absen",
+                openPortalPendingIntent
+            )
+            .addAction(
+                R.drawable.ic_check_done,
+                "Sudah Absen",
+                markDonePendingIntent
+            )
+            .build()
+
+        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
+        return true
+    }
+
+    @SuppressLint("MissingPermission")
+    fun showSessionExpiredNotification(context: Context, displayName: String?) {
+        ensureChannel(context)
+        if (!hasNotificationPermission(context)) return
+
+        val openLoginIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(MainActivity.EXTRA_OPEN_PORTAL, true)
+        }
+        val openLoginPendingIntent = PendingIntent.getActivity(
+            context,
+            3010,
+            openLoginIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val greeting = if (!displayName.isNullOrBlank()) "$displayName, sesi" else "Sesi"
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("Login Ulang MagangHub")
+            .setContentText("$greeting login SIAPkerja habis. Tap untuk login ulang agar status absen tetap terpantau otomatis.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(openLoginPendingIntent)
+            .setAutoCancel(true)
+            .build()
+
+        NotificationManagerCompat.from(context).notify(SESSION_NOTIFICATION_ID, notification)
+    }
+
+    fun dismissReminder(context: Context) {
+        NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
+    }
+
+    private fun buildNotificationCopy(
+        escalationLevel: EscalationLevel,
+        displayName: String?,
+        slotIndex: Int,
+        totalSlots: Int,
+        isTest: Boolean
+    ): Pair<String, String> {
+        val namePrefix = if (!displayName.isNullOrBlank()) "$displayName, " else ""
+        if (isTest) {
+            return "Tes Pengingat MagangHub" to
+                "Notifikasi berfungsi! Tap 'Isi Absen' untuk buka MagangHub atau 'Sudah Absen' untuk menandai selesai."
+        }
+
+        val stepSuffix = if (totalSlots > 1) " (${slotIndex + 1}/$totalSlots)" else ""
+        return when (escalationLevel) {
+            EscalationLevel.PRIMARY ->
+                "${namePrefix}waktunya absen MagangHub!$stepSuffix".replaceFirstChar { it.uppercase() } to
+                    "Akunmu terdeteksi BELUM absen hari ini. Segera isi laporan harian sebelum pukul 23:59 WIB."
+
+            EscalationLevel.FOLLOW_UP ->
+                "${namePrefix}belum absen MagangHub!$stepSuffix".replaceFirstChar { it.uppercase() } to
+                    "Pengingat susulan: laporan harianmu masih kosong di MagangHub. Jangan sampai lewat 23:59 WIB."
+
+            EscalationLevel.URGENT ->
+                "URGENT! ${namePrefix}segera absen!$stepSuffix" to
+                    "Batas pengisian laporan MagangHub hari ini (23:59 WIB) sebentar lagi tutup! Tap Isi Absen sekarang."
+        }
+    }
+}

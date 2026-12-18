@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Bell body -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,28c-10.5,0 -19,8.5 -19,19v13l-5,5v3h48v-3l-5,-5V47c0,-10.5 -8.5,-19 -19,-19z" />
+    <!-- Bell clapper -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,78c3.8,0 7,-3.2 7,-7H47c0,3.8 3.2,7 7,7z" />
+    <!-- Checkmark badge -->
+    <path
+        android:fillColor="#0D7C66"
+        android:pathData="M51.5,57.5l-7,-7 3,-3 4,4 10,-10 3,3z" />
+</vector>

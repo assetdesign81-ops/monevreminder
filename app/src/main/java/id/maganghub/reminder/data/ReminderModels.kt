@@ -1,0 +1,118 @@
+package id.maganghub.reminder.data
+
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZonedDateTime
+import java.util.Locale
+
+object MagangHubConstants {
+    const val DASHBOARD_URL = "https://monev.maganghub.kemnaker.go.id/dashboard"
+    const val API_BASE_URL = "https://monev-api.maganghub.kemnaker.go.id"
+    const val ORIGIN_URL = "https://monev.maganghub.kemnaker.go.id"
+    const val DEADLINE_HOUR = 23
+    const val DEADLINE_MINUTE = 59
+
+    val DEFAULT_ACTIVE_DAYS: Set<DayOfWeek> = setOf(
+        DayOfWeek.MONDAY,
+        DayOfWeek.TUESDAY,
+        DayOfWeek.WEDNESDAY,
+        DayOfWeek.THURSDAY,
+        DayOfWeek.FRIDAY
+    )
+
+    val DEFAULT_REMINDER_TIMES: List<ReminderTime> = listOf(
+        ReminderTime(21, 0),
+        ReminderTime(22, 30),
+        ReminderTime(23, 30)
+    )
+}
+
+data class ReminderTime(
+    val hour: Int,
+    val minute: Int
+) : Comparable<ReminderTime> {
+    init {
+        require(hour in 0..23) { "Hour must be in 0..23, got $hour" }
+        require(minute in 0..59) { "Minute must be in 0..59, got $minute" }
+    }
+
+    fun toLocalTime(): LocalTime = LocalTime.of(hour, minute)
+
+    fun formatted(): String = String.format(Locale.US, "%02d:%02d", hour, minute)
+
+    override fun compareTo(other: ReminderTime): Int {
+        return compareValuesBy(this, other, { it.hour }, { it.minute })
+    }
+
+    companion object {
+        fun parseOrNull(raw: String): ReminderTime? {
+            val parts = raw.trim().split(":")
+            if (parts.size != 2) return null
+            val h = parts[0].toIntOrNull() ?: return null
+            val m = parts[1].toIntOrNull() ?: return null
+            if (h !in 0..23 || m !in 0..59) return null
+            return ReminderTime(h, m)
+        }
+    }
+}
+
+enum class EscalationLevel {
+    PRIMARY,
+    FOLLOW_UP,
+    URGENT
+}
+
+enum class TrackingStatus {
+    NOT_CONNECTED,
+    NOT_ATTENDED,
+    ATTENDED,
+    HOLIDAY_OR_OFF,
+    SESSION_EXPIRED
+}
+
+data class AccountProfile(
+    val displayName: String,
+    val companyName: String = "",
+    val jobRole: String = "",
+    val participantId: String = "",
+    val activeInternship: Boolean = true,
+    val offDays: Set<DayOfWeek> = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
+)
+
+data class AccountTrackingSnapshot(
+    val profile: AccountProfile? = null,
+    val status: TrackingStatus = TrackingStatus.NOT_CONNECTED,
+    val statusDate: LocalDate? = null,
+    val isHoliday: Boolean = false,
+    val isScheduledOffDay: Boolean = false,
+    val lastSyncedAtMillis: Long = 0L,
+    val lastError: String? = null
+) {
+    val isConnected: Boolean
+        get() = profile != null && status != TrackingStatus.NOT_CONNECTED
+}
+
+data class ReminderSettings(
+    val enabled: Boolean = true,
+    val activeDays: Set<DayOfWeek> = MagangHubConstants.DEFAULT_ACTIVE_DAYS,
+    val reminderTimes: List<ReminderTime> = MagangHubConstants.DEFAULT_REMINDER_TIMES
+)
+
+data class ScheduledAlarm(
+    val triggerAt: ZonedDateTime,
+    val targetDate: LocalDate,
+    val slotIndex: Int,
+    val totalSlots: Int,
+    val escalationLevel: EscalationLevel
+)
+
+data class ReminderUiState(
+    val settings: ReminderSettings = ReminderSettings(),
+    val tracking: AccountTrackingSnapshot = AccountTrackingSnapshot(),
+    val attendedDates: Set<LocalDate> = emptySet(),
+    val skippedDates: Set<LocalDate> = emptySet(),
+    val todayAttendedTime: String? = null,
+    val nextAlarm: ScheduledAlarm? = null,
+    val isSyncing: Boolean = false
+)
