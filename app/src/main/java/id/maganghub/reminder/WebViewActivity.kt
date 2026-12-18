@@ -232,6 +232,14 @@ class WebViewActivity : ComponentActivity() {
                     view: WebView?,
                     request: WebResourceRequest?
                 ): Boolean {
+                    val uri = request?.url ?: return false
+                    if (uri.scheme.equals("http", ignoreCase = true) &&
+                        uri.host?.endsWith("kemnaker.go.id", ignoreCase = true) == true
+                    ) {
+                        val upgraded = uri.buildUpon().scheme("https").build().toString()
+                        view?.loadUrl(upgraded)
+                        return true
+                    }
                     return false
                 }
 
