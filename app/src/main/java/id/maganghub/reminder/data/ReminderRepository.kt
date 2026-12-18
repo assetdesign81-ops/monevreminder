@@ -87,7 +87,9 @@ class ReminderRepository(context: Context) {
                 internshipStartDate = prefs.getString(KEY_PROFILE_START_DATE, null)
                     ?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
                 internshipEndDate = prefs.getString(KEY_PROFILE_END_DATE, null)
-                    ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+                    ?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+                provinceCode = prefs.getString(KEY_PROFILE_PROVINCE_CODE, "") ?: "",
+                regencyCode = prefs.getString(KEY_PROFILE_REGENCY_CODE, "") ?: ""
             )
         } else {
             null
@@ -143,6 +145,8 @@ class ReminderRepository(context: Context) {
                 if (profile.internshipEndDate != null) {
                     putString(KEY_PROFILE_END_DATE, profile.internshipEndDate.toString())
                 }
+                putString(KEY_PROFILE_PROVINCE_CODE, profile.provinceCode)
+                putString(KEY_PROFILE_REGENCY_CODE, profile.regencyCode)
             }
             .apply()
     }
@@ -205,8 +209,11 @@ class ReminderRepository(context: Context) {
             .remove(KEY_PROFILE_OFF_DAYS)
             .remove(KEY_PROFILE_START_DATE)
             .remove(KEY_PROFILE_END_DATE)
+            .remove(KEY_PROFILE_PROVINCE_CODE)
+            .remove(KEY_PROFILE_REGENCY_CODE)
             .remove(KEY_ATTENDANCE_RECORDS_JSON)
             .remove(KEY_HOLIDAYS_JSON)
+            .remove(KEY_SKIPPED_DATES)
             .putString(KEY_TRACKING_STATUS, TrackingStatus.NOT_CONNECTED.name)
             .remove(KEY_TRACKING_DATE)
             .remove(KEY_TRACKING_IS_HOLIDAY)
@@ -267,6 +274,14 @@ class ReminderRepository(context: Context) {
         return stored.mapNotNull { raw ->
             runCatching { LocalDate.parse(raw) }.getOrNull()
         }.toSet()
+    }
+
+    fun replaceSkippedDates(dates: Set<LocalDate>) {
+        val cutoff = LocalDate.now().minusDays(30)
+        val pruned = dates.filter { !it.isBefore(cutoff) }.map { it.toString() }.toSet()
+        prefs.edit()
+            .putStringSet(KEY_SKIPPED_DATES, pruned)
+            .apply()
     }
 
     fun markSkippedDate(date: LocalDate) {
@@ -332,6 +347,8 @@ class ReminderRepository(context: Context) {
                 JSONObject().apply {
                     put("d", hol.date.toString())
                     put("n", hol.name)
+                    put("sc", hol.scope)
+                    put("j", hol.justification)
                 }
             )
         }
@@ -347,7 +364,14 @@ class ReminderRepository(context: Context) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val date = runCatching { LocalDate.parse(obj.optString("d")) }.getOrNull() ?: continue
                 val name = obj.optString("n").ifBlank { "Hari Libur Nasional" }
-                map[date] = HolidayRecord(date = date, name = name)
+                val scope = obj.optString("sc", "NATIONAL").ifBlank { "NATIONAL" }
+                val justification = obj.optString("j", "")
+                map[date] = HolidayRecord(
+                    date = date,
+                    name = name,
+                    scope = scope,
+                    justification = justification
+                )
             }
             map.toMap()
         }.getOrDefault(emptyMap())
@@ -376,6 +400,8 @@ class ReminderRepository(context: Context) {
         private const val KEY_PROFILE_OFF_DAYS = "profile_off_days"
         private const val KEY_PROFILE_START_DATE = "profile_internship_start_date"
         private const val KEY_PROFILE_END_DATE = "profile_internship_end_date"
+        private const val KEY_PROFILE_PROVINCE_CODE = "profile_province_code"
+        private const val KEY_PROFILE_REGENCY_CODE = "profile_regency_code"
         private const val KEY_ATTENDANCE_RECORDS_JSON = "attendance_records_json"
         private const val KEY_HOLIDAYS_JSON = "holidays_json"
 

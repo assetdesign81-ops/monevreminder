@@ -79,7 +79,9 @@ data class AccountProfile(
     val activeInternship: Boolean = true,
     val offDays: Set<DayOfWeek> = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY),
     val internshipStartDate: LocalDate? = null,
-    val internshipEndDate: LocalDate? = null
+    val internshipEndDate: LocalDate? = null,
+    val provinceCode: String = "",
+    val regencyCode: String = ""
 )
 
 enum class AttendanceRecordState {
@@ -100,7 +102,9 @@ data class AttendanceRecord(
 
 data class HolidayRecord(
     val date: LocalDate,
-    val name: String
+    val name: String,
+    val scope: String = "NATIONAL",
+    val justification: String = ""
 )
 
 data class AccountTrackingSnapshot(

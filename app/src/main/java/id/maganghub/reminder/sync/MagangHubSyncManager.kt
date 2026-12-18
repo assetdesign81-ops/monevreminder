@@ -109,14 +109,24 @@ object MagangHubSyncManager {
             }
         }
 
-        // Fetch national/company holidays so calendar shows holiday names & avoids false alarms
-        val holidaysResult = MagangHubApiClient.fetchHolidays(appContext)
+        // Fetch holidays filtered strictly to NATIONAL + user's internship province/regency
+        val holidaysResult = MagangHubApiClient.fetchHolidays(
+            context = appContext,
+            userProvinceCode = profile.provinceCode,
+            userRegencyCode = profile.regencyCode
+        )
         if (holidaysResult is ApiResult.Success) {
             repository.saveHolidays(holidaysResult.value)
             val windowEnd = home.date.plusDays(14)
+            val validSkipped = mutableSetOf<LocalDate>()
+            if (home.isHoliday || home.isScheduledOffDay) {
+                validSkipped.add(home.date)
+            }
             holidaysResult.value
                 .filter { !it.date.isBefore(home.date) && !it.date.isAfter(windowEnd) }
-                .forEach { repository.markSkippedDate(it.date) }
+                .forEach { validSkipped.add(it.date) }
+            // Replace skippedDates cleanly so previously cached non-local regional holidays are purged
+            repository.replaceSkippedDates(validSkipped)
             ReminderScheduler.syncSchedule(appContext)
         }
 

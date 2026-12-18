@@ -119,9 +119,13 @@ object MagangHubApiClient {
         }
     }
 
-    fun fetchHolidays(context: Context): ApiResult<List<HolidayRecord>> {
+    fun fetchHolidays(
+        context: Context,
+        userProvinceCode: String?,
+        userRegencyCode: String?
+    ): ApiResult<List<HolidayRecord>> {
         val collected = mutableListOf<HolidayRecord>()
-        for (page in 1..3) {
+        for (page in 1..4) {
             val result = executeAuthedGet(context, "/api/v1/holidays?page=$page&limit=100")
             when (result) {
                 is ApiResult.Success -> {
@@ -133,8 +137,31 @@ object MagangHubApiClient {
                                 val item = arr.optJSONObject(i) ?: continue
                                 if (!item.isNull("deleted_by")) continue
                                 val date = parseIsoDatePrefix(item.optString("date", "")) ?: continue
+                                val scope = item.optString("scope", "")
+                                val holidayProv = if (item.isNull("province_code")) null else item.optString("province_code", "")
+                                val holidayReg = if (item.isNull("regency_code")) null else item.optString("regency_code", "")
+
+                                if (!isHolidayApplicableToUser(
+                                        scope = scope,
+                                        holidayProvinceCode = holidayProv,
+                                        holidayRegencyCode = holidayReg,
+                                        userProvinceCode = userProvinceCode,
+                                        userRegencyCode = userRegencyCode
+                                    )
+                                ) {
+                                    continue
+                                }
+
                                 val name = item.optString("name", "").ifBlank { "Hari Libur Nasional" }
-                                list.add(HolidayRecord(date = date, name = name))
+                                val justification = if (item.isNull("justification")) "" else item.optString("justification", "")
+                                list.add(
+                                    HolidayRecord(
+                                        date = date,
+                                        name = name,
+                                        scope = scope.ifBlank { "NATIONAL" }.uppercase(),
+                                        justification = justification
+                                    )
+                                )
                             }
                         }
                         Pair(arr?.length() ?: 0, list)
@@ -151,6 +178,40 @@ object MagangHubApiClient {
             }
         }
         return ApiResult.Success(collected.distinctBy { it.date })
+    }
+
+    /**
+     * Matches MagangHub Monev's regional holiday scoping rules:
+     * - NATIONAL holidays apply to every participant.
+     * - REGENCY holidays apply only when regency_code matches internship_location_regency_code.
+     * - PROVINCE holidays apply only when province_code matches internship_location_province_code.
+     */
+    fun isHolidayApplicableToUser(
+        scope: String,
+        holidayProvinceCode: String?,
+        holidayRegencyCode: String?,
+        userProvinceCode: String?,
+        userRegencyCode: String?
+    ): Boolean {
+        val normalizedScope = scope.trim().uppercase()
+        val hProv = holidayProvinceCode?.trim().orEmpty()
+        val hReg = holidayRegencyCode?.trim().orEmpty()
+        val uProv = userProvinceCode?.trim().orEmpty()
+        val uReg = userRegencyCode?.trim().orEmpty()
+
+        if (normalizedScope == "NATIONAL") {
+            return true
+        }
+        if (normalizedScope.isEmpty() && hProv.isEmpty() && hReg.isEmpty()) {
+            return true
+        }
+        if (hReg.isNotEmpty()) {
+            return uReg.isNotEmpty() && hReg.equals(uReg, ignoreCase = true)
+        }
+        if (hProv.isNotEmpty()) {
+            return uProv.isNotEmpty() && hProv.equals(uProv, ignoreCase = true)
+        }
+        return false
     }
 
     fun classifyAttendanceState(rawStatus: String, approvalStatus: String): AttendanceRecordState {
@@ -195,6 +256,16 @@ object MagangHubApiClient {
             .ifBlank { data.optString("id", "") }
         val startDate = parseIsoDatePrefix(data.optString("internship_start_date", ""))
         val endDate = parseIsoDatePrefix(data.optString("internship_end_date", ""))
+        val provinceCode = if (data.isNull("internship_location_province_code")) {
+            ""
+        } else {
+            data.optString("internship_location_province_code", "")
+        }
+        val regencyCode = if (data.isNull("internship_location_regency_code")) {
+            ""
+        } else {
+            data.optString("internship_location_regency_code", "")
+        }
 
         return AccountProfile(
             displayName = data.optString("name", "").ifBlank { "Peserta MagangHub" },
@@ -204,7 +275,9 @@ object MagangHubApiClient {
             activeInternship = activeInternship,
             offDays = offDays,
             internshipStartDate = startDate,
-            internshipEndDate = endDate
+            internshipEndDate = endDate,
+            provinceCode = provinceCode,
+            regencyCode = regencyCode
         )
     }
 

@@ -741,8 +741,21 @@ private fun SelectedDateInfoPanel(
             "Hari Ini · Belum Absen" to "Segera isi laporan harian MagangHub sebelum pukul 23:59 WIB."
         CalendarDayKind.MISSED ->
             "Tidak Hadir / Belum Diisi" to "Tidak ditemukan catatan kehadiran untuk hari kerja ini."
-        CalendarDayKind.HOLIDAY ->
-            "Tanggal Merah" to (holiday?.name ?: "Hari libur nasional · tidak wajib absen.")
+        CalendarDayKind.HOLIDAY -> {
+            val scopeText = when (holiday?.scope?.uppercase()) {
+                "PROVINCE" -> "Libur Provinsi"
+                "REGENCY" -> "Libur Kab/Kota"
+                else -> "Libur Nasional"
+            }
+            val desc = buildString {
+                append(holiday?.name ?: "Hari libur nasional · tidak wajib absen.")
+                if (!holiday?.justification.isNullOrBlank()) {
+                    append("\n")
+                    append(holiday!!.justification)
+                }
+            }
+            "Tanggal Merah · $scopeText" to desc
+        }
         CalendarDayKind.OFF_DAY ->
             "Hari Libur Posisi" to "Jadwal libur rutin (${shortDayName(date.dayOfWeek)}) · tidak ada absen."
         CalendarDayKind.UPCOMING ->

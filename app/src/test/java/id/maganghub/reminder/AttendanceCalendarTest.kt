@@ -4,11 +4,14 @@ import id.maganghub.reminder.data.AttendanceRecord
 import id.maganghub.reminder.data.AttendanceRecordState
 import id.maganghub.reminder.data.HolidayRecord
 import id.maganghub.reminder.data.MagangHubConstants
+import id.maganghub.reminder.network.MagangHubApiClient
 import id.maganghub.reminder.ui.CalendarDayKind
 import id.maganghub.reminder.ui.InternshipPeriodCalculator
 import id.maganghub.reminder.ui.classifyCalendarDay
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
@@ -89,6 +92,60 @@ class AttendanceCalendarTest {
         assertEquals(
             CalendarDayKind.HOLIDAY,
             classifyCalendarDay(LocalDate.of(2026, 12, 25), today, MagangHubConstants.DEFAULT_ACTIVE_DAYS, emptySet(), records, holidays)
+        )
+    }
+
+    @Test
+    fun filtersHolidaysStrictlyByNationalAndInternshipRegion() {
+        // National holiday always applies
+        assertTrue(
+            MagangHubApiClient.isHolidayApplicableToUser(
+                scope = "NATIONAL",
+                holidayProvinceCode = null,
+                holidayRegencyCode = null,
+                userProvinceCode = "31",
+                userRegencyCode = "3174"
+            )
+        )
+        // Other province holiday (e.g. Bali 51 or Papua 91) must NOT apply to DKI Jakarta (31)
+        assertFalse(
+            MagangHubApiClient.isHolidayApplicableToUser(
+                scope = "PROVINCE",
+                holidayProvinceCode = "51",
+                holidayRegencyCode = null,
+                userProvinceCode = "31",
+                userRegencyCode = "3174"
+            )
+        )
+        // Matching province holiday applies
+        assertTrue(
+            MagangHubApiClient.isHolidayApplicableToUser(
+                scope = "PROVINCE",
+                holidayProvinceCode = "31",
+                holidayRegencyCode = null,
+                userProvinceCode = "31",
+                userRegencyCode = "3174"
+            )
+        )
+        // Other regency holiday must NOT apply
+        assertFalse(
+            MagangHubApiClient.isHolidayApplicableToUser(
+                scope = "REGENCY",
+                holidayProvinceCode = "31",
+                holidayRegencyCode = "3171",
+                userProvinceCode = "31",
+                userRegencyCode = "3174"
+            )
+        )
+        // Matching regency holiday applies
+        assertTrue(
+            MagangHubApiClient.isHolidayApplicableToUser(
+                scope = "REGENCY",
+                holidayProvinceCode = "31",
+                holidayRegencyCode = "3174",
+                userProvinceCode = "31",
+                userRegencyCode = "3174"
+            )
         )
     }
 }
