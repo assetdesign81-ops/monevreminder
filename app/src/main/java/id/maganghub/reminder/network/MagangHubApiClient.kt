@@ -4,6 +4,9 @@ import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import id.maganghub.reminder.data.AccountProfile
+import id.maganghub.reminder.data.AttendanceRecord
+import id.maganghub.reminder.data.AttendanceRecordState
+import id.maganghub.reminder.data.HolidayRecord
 import id.maganghub.reminder.data.MagangHubConstants
 import id.maganghub.reminder.data.ReminderRepository
 import org.json.JSONObject
@@ -76,36 +79,103 @@ object MagangHubApiClient {
         }
     }
 
-    fun fetchRecentAttendedDates(
+    fun fetchAttendanceRecords(
         context: Context,
         participantId: String,
         startDate: LocalDate,
         endDate: LocalDate
-    ): ApiResult<Set<LocalDate>> {
-        if (participantId.isBlank()) return ApiResult.Success(emptySet())
-        val path = "/api/v1/attendances?participant_id=$participantId&start_date=$startDate&end_date=$endDate&limit=30"
+    ): ApiResult<List<AttendanceRecord>> {
+        if (participantId.isBlank()) return ApiResult.Success(emptyList())
+        val path = "/api/v1/attendances?participant_id=$participantId&start_date=$startDate&end_date=$endDate&limit=500"
         return when (val result = executeAuthedGet(context, path)) {
             is ApiResult.Success -> {
                 runCatching {
                     val arr = JSONObject(result.value).optJSONArray("data")
-                    val dates = mutableSetOf<LocalDate>()
+                    val records = mutableListOf<AttendanceRecord>()
                     if (arr != null) {
                         for (i in 0 until arr.length()) {
                             val item = arr.optJSONObject(i) ?: continue
-                            val rawDate = item.optString("date", "")
-                            if (rawDate.isNotBlank()) {
-                                runCatching { LocalDate.parse(rawDate) }.getOrNull()?.let { dates.add(it) }
-                            }
+                            val date = parseIsoDatePrefix(item.optString("date", "")) ?: continue
+                            val rawStatus = item.optString("status", "PRESENT").uppercase()
+                            val approvalStatus = item.optString("approval_status", "SUBMITTED").uppercase()
+                            records.add(
+                                AttendanceRecord(
+                                    date = date,
+                                    rawStatus = rawStatus,
+                                    approvalStatus = approvalStatus,
+                                    state = classifyAttendanceState(rawStatus, approvalStatus)
+                                )
+                            )
                         }
                     }
-                    dates.toSet()
+                    records.toList()
                 }.fold(
                     onSuccess = { ApiResult.Success(it) },
-                    onFailure = { ApiResult.Success(emptySet()) }
+                    onFailure = { ApiResult.Success(emptyList()) }
                 )
             }
             is ApiResult.Unauthorized -> ApiResult.Unauthorized
             is ApiResult.NetworkError -> result
+        }
+    }
+
+    fun fetchHolidays(context: Context): ApiResult<List<HolidayRecord>> {
+        val collected = mutableListOf<HolidayRecord>()
+        for (page in 1..3) {
+            val result = executeAuthedGet(context, "/api/v1/holidays?page=$page&limit=100")
+            when (result) {
+                is ApiResult.Success -> {
+                    val pageItems = runCatching {
+                        val arr = JSONObject(result.value).optJSONArray("data")
+                        val list = mutableListOf<HolidayRecord>()
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val item = arr.optJSONObject(i) ?: continue
+                                if (!item.isNull("deleted_by")) continue
+                                val date = parseIsoDatePrefix(item.optString("date", "")) ?: continue
+                                val name = item.optString("name", "").ifBlank { "Hari Libur Nasional" }
+                                list.add(HolidayRecord(date = date, name = name))
+                            }
+                        }
+                        Pair(arr?.length() ?: 0, list)
+                    }.getOrNull() ?: break
+
+                    collected.addAll(pageItems.second)
+                    if (pageItems.first < 100) break
+                }
+                is ApiResult.Unauthorized -> return ApiResult.Unauthorized
+                is ApiResult.NetworkError -> {
+                    if (collected.isEmpty()) return result
+                    break
+                }
+            }
+        }
+        return ApiResult.Success(collected.distinctBy { it.date })
+    }
+
+    fun classifyAttendanceState(rawStatus: String, approvalStatus: String): AttendanceRecordState {
+        val status = rawStatus.trim().uppercase()
+        val approval = approvalStatus.trim().uppercase()
+
+        if (approval.contains("REJECT") || approval.contains("REVIS")) {
+            return AttendanceRecordState.REJECTED
+        }
+        if (status.contains("ABSENT") || status.contains("ALPHA") || status.contains("UNEXCUSED") || status.contains("TANPA")) {
+            return AttendanceRecordState.ABSENT
+        }
+        if (status.contains("EXCUSED") || status.contains("LEAVE") || status.contains("PERMIT") ||
+            status.contains("SICK") || status.contains("IZIN") || status.contains("SAKIT")
+        ) {
+            return if (approval.contains("APPROV")) {
+                AttendanceRecordState.LEAVE_APPROVED
+            } else {
+                AttendanceRecordState.LEAVE_PENDING
+            }
+        }
+        return if (approval.contains("APPROV")) {
+            AttendanceRecordState.PRESENT_APPROVED
+        } else {
+            AttendanceRecordState.PRESENT_PENDING
         }
     }
 
@@ -123,6 +193,8 @@ object MagangHubApiClient {
         val activeInternship = participantStatus?.optBoolean("active_internship", true) ?: true
         val participantId = data.optString("program_participant_id", "")
             .ifBlank { data.optString("id", "") }
+        val startDate = parseIsoDatePrefix(data.optString("internship_start_date", ""))
+        val endDate = parseIsoDatePrefix(data.optString("internship_end_date", ""))
 
         return AccountProfile(
             displayName = data.optString("name", "").ifBlank { "Peserta MagangHub" },
@@ -130,8 +202,16 @@ object MagangHubApiClient {
             jobRole = data.optString("job_role", ""),
             participantId = participantId,
             activeInternship = activeInternship,
-            offDays = offDays
+            offDays = offDays,
+            internshipStartDate = startDate,
+            internshipEndDate = endDate
         )
+    }
+
+    private fun parseIsoDatePrefix(raw: String): LocalDate? {
+        val trimmed = raw.trim()
+        if (trimmed.length < 10) return null
+        return runCatching { LocalDate.parse(trimmed.substring(0, 10)) }.getOrNull()
     }
 
     fun parseHomeStatusJson(rawJson: String): HomeStatusResponse {

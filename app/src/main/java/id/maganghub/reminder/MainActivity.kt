@@ -120,6 +120,8 @@ class MainActivity : ComponentActivity() {
         val tracking = repository.loadTrackingSnapshot()
         val attendedDates = repository.loadAttendedDates()
         val skippedDates = repository.loadSkippedDates()
+        val attendanceRecords = repository.loadAttendanceRecords()
+        val holidays = repository.loadHolidays()
         val today = LocalDate.now()
         val nextAlarm = ReminderScheduler.syncSchedule(this)
 
@@ -128,6 +130,8 @@ class MainActivity : ComponentActivity() {
             tracking = tracking,
             attendedDates = attendedDates,
             skippedDates = skippedDates,
+            attendanceRecords = attendanceRecords,
+            holidays = holidays,
             todayAttendedTime = repository.getAttendedTime(today),
             nextAlarm = nextAlarm
         )

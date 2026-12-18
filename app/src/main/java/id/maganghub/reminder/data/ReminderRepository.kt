@@ -2,6 +2,8 @@ package id.maganghub.reminder.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -81,7 +83,11 @@ class ReminderRepository(context: Context) {
                 jobRole = prefs.getString(KEY_PROFILE_ROLE, "") ?: "",
                 participantId = prefs.getString(KEY_PROFILE_PARTICIPANT_ID, "") ?: "",
                 activeInternship = prefs.getBoolean(KEY_PROFILE_ACTIVE, true),
-                offDays = offDays
+                offDays = offDays,
+                internshipStartDate = prefs.getString(KEY_PROFILE_START_DATE, null)
+                    ?.let { runCatching { LocalDate.parse(it) }.getOrNull() },
+                internshipEndDate = prefs.getString(KEY_PROFILE_END_DATE, null)
+                    ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
             )
         } else {
             null
@@ -130,6 +136,14 @@ class ReminderRepository(context: Context) {
             .putString(KEY_PROFILE_PARTICIPANT_ID, profile.participantId)
             .putBoolean(KEY_PROFILE_ACTIVE, profile.activeInternship)
             .putString(KEY_PROFILE_OFF_DAYS, encodedOffDays)
+            .apply {
+                if (profile.internshipStartDate != null) {
+                    putString(KEY_PROFILE_START_DATE, profile.internshipStartDate.toString())
+                }
+                if (profile.internshipEndDate != null) {
+                    putString(KEY_PROFILE_END_DATE, profile.internshipEndDate.toString())
+                }
+            }
             .apply()
     }
 
@@ -189,6 +203,10 @@ class ReminderRepository(context: Context) {
             .remove(KEY_PROFILE_PARTICIPANT_ID)
             .remove(KEY_PROFILE_ACTIVE)
             .remove(KEY_PROFILE_OFF_DAYS)
+            .remove(KEY_PROFILE_START_DATE)
+            .remove(KEY_PROFILE_END_DATE)
+            .remove(KEY_ATTENDANCE_RECORDS_JSON)
+            .remove(KEY_HOLIDAYS_JSON)
             .putString(KEY_TRACKING_STATUS, TrackingStatus.NOT_CONNECTED.name)
             .remove(KEY_TRACKING_DATE)
             .remove(KEY_TRACKING_IS_HOLIDAY)
@@ -270,6 +288,71 @@ class ReminderRepository(context: Context) {
         }
     }
 
+    fun saveAttendanceRecords(records: List<AttendanceRecord>) {
+        val arr = JSONArray()
+        records.forEach { rec ->
+            arr.put(
+                JSONObject().apply {
+                    put("d", rec.date.toString())
+                    put("s", rec.rawStatus)
+                    put("a", rec.approvalStatus)
+                    put("st", rec.state.name)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_ATTENDANCE_RECORDS_JSON, arr.toString()).apply()
+    }
+
+    fun loadAttendanceRecords(): Map<LocalDate, AttendanceRecord> {
+        val raw = prefs.getString(KEY_ATTENDANCE_RECORDS_JSON, null) ?: return emptyMap()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val map = LinkedHashMap<LocalDate, AttendanceRecord>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val date = runCatching { LocalDate.parse(obj.optString("d")) }.getOrNull() ?: continue
+                val state = runCatching {
+                    AttendanceRecordState.valueOf(obj.optString("st"))
+                }.getOrDefault(AttendanceRecordState.PRESENT_PENDING)
+                map[date] = AttendanceRecord(
+                    date = date,
+                    rawStatus = obj.optString("s"),
+                    approvalStatus = obj.optString("a"),
+                    state = state
+                )
+            }
+            map.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    fun saveHolidays(holidays: List<HolidayRecord>) {
+        val arr = JSONArray()
+        holidays.forEach { hol ->
+            arr.put(
+                JSONObject().apply {
+                    put("d", hol.date.toString())
+                    put("n", hol.name)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_HOLIDAYS_JSON, arr.toString()).apply()
+    }
+
+    fun loadHolidays(): Map<LocalDate, HolidayRecord> {
+        val raw = prefs.getString(KEY_HOLIDAYS_JSON, null) ?: return emptyMap()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val map = LinkedHashMap<LocalDate, HolidayRecord>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val date = runCatching { LocalDate.parse(obj.optString("d")) }.getOrNull() ?: continue
+                val name = obj.optString("n").ifBlank { "Hari Libur Nasional" }
+                map[date] = HolidayRecord(date = date, name = name)
+            }
+            map.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
     fun getAttendedTime(date: LocalDate): String? {
         return prefs.getString(KEY_TIME_PREFIX + date.toString(), null)
     }
@@ -291,6 +374,10 @@ class ReminderRepository(context: Context) {
         private const val KEY_PROFILE_PARTICIPANT_ID = "profile_participant_id"
         private const val KEY_PROFILE_ACTIVE = "profile_active_internship"
         private const val KEY_PROFILE_OFF_DAYS = "profile_off_days"
+        private const val KEY_PROFILE_START_DATE = "profile_internship_start_date"
+        private const val KEY_PROFILE_END_DATE = "profile_internship_end_date"
+        private const val KEY_ATTENDANCE_RECORDS_JSON = "attendance_records_json"
+        private const val KEY_HOLIDAYS_JSON = "holidays_json"
 
         private const val KEY_TRACKING_STATUS = "tracking_status"
         private const val KEY_TRACKING_DATE = "tracking_date"

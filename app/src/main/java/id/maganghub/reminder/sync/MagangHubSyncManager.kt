@@ -88,17 +88,36 @@ object MagangHubSyncManager {
 
         val outcome = applyVerifiedState(appContext, profile, home)
 
-        // Best-effort fetch of last 7 days so the mini tracker reflects real MagangHub history
+        // Fetch full internship attendance history so the expandable period calendar matches Monev
         if (profile.participantId.isNotBlank()) {
-            val recentResult = MagangHubApiClient.fetchRecentAttendedDates(
+            val rangeStart = profile.internshipStartDate ?: home.date.minusDays(35)
+            val rangeEnd = profile.internshipEndDate ?: home.date.plusDays(35)
+            val recordsResult = MagangHubApiClient.fetchAttendanceRecords(
                 context = appContext,
                 participantId = profile.participantId,
-                startDate = home.date.minusDays(7),
-                endDate = home.date
+                startDate = rangeStart,
+                endDate = rangeEnd
             )
-            if (recentResult is ApiResult.Success) {
-                repository.mergeAttendedDates(recentResult.value)
+            if (recordsResult is ApiResult.Success) {
+                repository.saveAttendanceRecords(recordsResult.value)
+                repository.mergeAttendedDates(
+                    recordsResult.value
+                        .filter { it.state != id.maganghub.reminder.data.AttendanceRecordState.ABSENT }
+                        .map { it.date }
+                        .toSet()
+                )
             }
+        }
+
+        // Fetch national/company holidays so calendar shows holiday names & avoids false alarms
+        val holidaysResult = MagangHubApiClient.fetchHolidays(appContext)
+        if (holidaysResult is ApiResult.Success) {
+            repository.saveHolidays(holidaysResult.value)
+            val windowEnd = home.date.plusDays(14)
+            holidaysResult.value
+                .filter { !it.date.isBefore(home.date) && !it.date.isAfter(windowEnd) }
+                .forEach { repository.markSkippedDate(it.date) }
+            ReminderScheduler.syncSchedule(appContext)
         }
 
         outcome

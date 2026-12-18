@@ -77,7 +77,30 @@ data class AccountProfile(
     val jobRole: String = "",
     val participantId: String = "",
     val activeInternship: Boolean = true,
-    val offDays: Set<DayOfWeek> = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
+    val offDays: Set<DayOfWeek> = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY),
+    val internshipStartDate: LocalDate? = null,
+    val internshipEndDate: LocalDate? = null
+)
+
+enum class AttendanceRecordState {
+    PRESENT_APPROVED,
+    PRESENT_PENDING,
+    LEAVE_APPROVED,
+    LEAVE_PENDING,
+    REJECTED,
+    ABSENT
+}
+
+data class AttendanceRecord(
+    val date: LocalDate,
+    val rawStatus: String,
+    val approvalStatus: String,
+    val state: AttendanceRecordState
+)
+
+data class HolidayRecord(
+    val date: LocalDate,
+    val name: String
 )
 
 data class AccountTrackingSnapshot(
@@ -122,6 +145,8 @@ data class ReminderUiState(
     val tracking: AccountTrackingSnapshot = AccountTrackingSnapshot(),
     val attendedDates: Set<LocalDate> = emptySet(),
     val skippedDates: Set<LocalDate> = emptySet(),
+    val attendanceRecords: Map<LocalDate, AttendanceRecord> = emptyMap(),
+    val holidays: Map<LocalDate, HolidayRecord> = emptyMap(),
     val todayAttendedTime: String? = null,
     val nextAlarm: ScheduledAlarm? = null,
     val isSyncing: Boolean = false,

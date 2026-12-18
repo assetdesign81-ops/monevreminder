@@ -322,10 +322,15 @@ fun ReminderScreen(
             }
 
             item {
-                RecentHistoryCard(
+                AttendanceCalendarCard(
                     today = today,
                     activeDays = uiState.settings.activeDays,
-                    attendedDates = uiState.attendedDates
+                    attendedDates = uiState.attendedDates,
+                    attendanceRecords = uiState.attendanceRecords,
+                    holidays = uiState.holidays,
+                    internshipStartDate = uiState.tracking.profile?.internshipStartDate,
+                    internshipEndDate = uiState.tracking.profile?.internshipEndDate,
+                    onOpenMagangHubPortal = onOpenMagangHubPortal
                 )
             }
 
@@ -1135,110 +1140,6 @@ private fun ReminderTimeRow(
                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f)
                     }
                 )
-            }
-        }
-    }
-}
-
-@Composable
-private fun RecentHistoryCard(
-    today: LocalDate,
-    activeDays: Set<DayOfWeek>,
-    attendedDates: Set<LocalDate>
-) {
-    val last7Days = remember(today) {
-        (6L downTo 0L).map { today.minusDays(it) }
-    }
-    val attendedCount = last7Days.count { it in attendedDates }
-
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Riwayat 7 Hari Terakhir",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.weight(1f)
-                )
-                Text(
-                    text = "$attendedCount hari hadir",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = StatusGreenStart,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                last7Days.forEach { date ->
-                    val attended = date in attendedDates
-                    val isActive = date.dayOfWeek in activeDays
-                    val isToday = date == today
-
-                    val circleBg: Color = when {
-                        attended -> StatusGreenStart
-                        isToday && isActive -> StatusRedStart.copy(alpha = 0.16f)
-                        isActive -> MaterialTheme.colorScheme.surfaceVariant
-                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                    }
-                    val circleFg: Color = when {
-                        attended -> Color.White
-                        isToday && isActive -> StatusRedEnd
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = shortIndonesianDay(date.dayOfWeek),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isToday) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            fontWeight = if (isToday) FontWeight.Bold else FontWeight.Normal
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(circleBg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (attended) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Sudah absen",
-                                    tint = circleFg,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            } else {
-                                Text(
-                                    text = date.dayOfMonth.toString(),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isToday) FontWeight.Bold else FontWeight.Medium,
-                                    color = circleFg
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
     }
